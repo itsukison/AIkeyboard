@@ -24,7 +24,13 @@ The Apple column records the first three visible candidates from a fresh iPhone 
 | nishi | 你是、不是、你试 | 你是、不是、逆势 |
 | mingtin | 铭庭、茗饮、名印 | 明天、命运、农田 |
 
+Using the real onboarding language picker, switching to Japanese produced か from `ka`. Switching to Chinese and reopening the host produced 我们 from `womem` and Space. On Apple’s keyboard, Backspace shortened `womem` to `wo me`, and typing the final n followed by Space committed 我们.
+
 In the same simulator, the production extension in a separate text-field host accepted `jianmian` between 我们明天 and ，行吗？. One tap on the configured rewrite prompt committed 我们明天见面，行吗？. Selecting the local practice result replaced the full field. Xcode 26.6 built both the simulator app and the unsigned iPhone Release app. The three simulator test bundles passed all 266 tests, and the standalone Rime suite passed both tests. The DEBUG extension memory probe recorded a 56.7 MB simulator peak during the typing and Rewrite runs. A physical iPhone measurement is still required for the 40 MB budget.
+
+Apple Messages on iOS 18.6 and 26.5 also committed 见面 for `jianmain` and opened the local Rewrite result. The draft remained unsent. Immediately after scripted keyboard registration, Messages initially fell back to Apple’s keyboard with an ExtensionFoundation host-connection exception. Rebooting each dedicated simulator and rerunning the test from a cold host produced the passing results. Notes was unavailable in this simulator image.
+
+[Simulator screenshot while jianmian is still composing](../../docs/assets/screenshots/pinyin/rewrite-during-composition.png)
 
 On the same iPhone, repeat these inputs in Notes and Messages with Apple’s Simplified Pinyin QWERTY keyboard and this prototype. Record iOS version, autocorrection settings, first three candidates, extra taps, and key-to-candidate latency. Verify cold-start offline conversion with Full Access off. With AI access enabled, type 我们明天, compose jianmian, then tap Rewrite before Space. Repeat in the middle of a message and after choosing a different candidate. Test accepting and dismissing the result.
 
