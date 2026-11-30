@@ -1,3 +1,5 @@
+import ChinesePinyin
+import JapaneseKeyboardAI
 import JapaneseKeyboardCore
 import JapaneseKeyboardUI
 import KeyboardPreferences
@@ -6,6 +8,11 @@ import SwiftUI
 import UIKit
 
 final class KeyboardViewController: KeyboardInputViewController {
+    private(set) var pinyin: PinyinSession?
+    private var compositionDocument: UUID?
+    private var compositionLeft = ""
+    private(set) var pinyinCommit: PinyinCommitAnchor?
+    private var keyboardLanguage = KeyboardSettingsStore.readKeyboardLanguage()
     private var keyboardStyle: KeyboardPreferences.KeyboardStyle = KeyboardSettingsStore.readKeyboardStyle()
     var inputManager: InputManager = InputManager()
     private let keyboardHaptics = KeyboardHapticFeedback()
@@ -70,8 +77,9 @@ final class KeyboardViewController: KeyboardInputViewController {
     }
 
     private func configureInputManager(force: Bool = false) {
+        guard keyboardLanguage != .simplifiedChinese else { return }
         let style = KeyboardSettingsStore.readKeyboardStyle()
-        guard force || style != keyboardStyle else { return }
+        guard force || style != keyboardStyle || !SharedConversionEngine.isAttached(inputManager) else { return }
         keyboardStyle = style
         let buffer: any InputBuffer
         switch style {
@@ -87,10 +95,7 @@ final class KeyboardViewController: KeyboardInputViewController {
         inputManager.leftContextProvider = { [weak self] in
             self?.textDocumentProxy.documentContextBeforeInput
         }
-        Task { [weak self] in
-            let adapter = await SharedConversionEngine.prewarmed.value
-            self?.inputManager.setAdapter(adapter)
-        }
+        SharedConversionEngine.attach(inputManager)
     }
 
     override func viewWillSetupKeyboardKit() {
@@ -110,6 +115,22 @@ final class KeyboardViewController: KeyboardInputViewController {
         setupKeyboardView { [weak self] controller in
             guard let self else { return AnyView(EmptyView()) }
             let manager = self.inputManager
+            if let session = self.pinyin {
+                return AnyView(PinyinKeyboardView(
+                    session: session,
+                    ai: self.aiKeyboardController,
+                    toolbar: { [weak self, ai = self.aiKeyboardController] candidates in
+                        AIKeyboardToolbarView(inputManager: manager, aiController: ai,
+                            onSelectCandidate: { _ in }, onSelectPrediction: { _ in },
+                            onTriggerHaptic: { [weak self] in self?.triggerKeyHaptic() },
+                            pinyinCandidates: candidates)
+                    },
+                    feedback: { [weak self] in self?.triggerKeyboardKeyFeedback() },
+                    selectFeedback: { [weak self] in self?.triggerSelectionHaptic() },
+                    needsGlobe: self.needsInputModeSwitchKey,
+                    press: { [weak self] in self?.handlePinyin($0) }
+                ))
+            }
             switch self.keyboardStyle {
             case .japaneseFlick:
                 return AnyView(
@@ -254,6 +275,15 @@ final class KeyboardViewController: KeyboardInputViewController {
     /// the moment the keyboard opened). Re-applying our overrides after super
     /// runs is what makes the first render lowercase.
     override func viewWillAppear(_ animated: Bool) {
+        let language = KeyboardSettingsStore.readKeyboardLanguage()
+        let changed = keyboardLanguage != language
+        keyboardLanguage = language
+        let needsPinyin = language == .simplifiedChinese && pinyin == nil
+        if needsPinyin {
+            inputManager.abandonComposition()
+            SharedConversionEngine.releaseForPinyin()
+            pinyin = PinyinSession()
+        }
         super.viewWillAppear(animated)
         // iOS re-evaluates the edge-deferral preference lazily; re-request it on
         // every appearance because the keyboard window is rebuilt between
@@ -262,7 +292,8 @@ final class KeyboardViewController: KeyboardInputViewController {
         hapticsEnabled = KeyboardSettingsStore.readHapticsEnabled()
         keyClickSoundEnabled = KeyboardSettingsStore.readKeyClickSoundEnabled()
         keySizeObserver.refresh()
-        configureInputManager()
+        configureInputManager(force: changed)
+        if changed || needsPinyin { viewWillSetupKeyboardView() }
         configureJapaneseKeyboardBehavior()
         syncFullAccessStatus()
         aiKeyboardController.refreshPrompts()
@@ -294,13 +325,21 @@ final class KeyboardViewController: KeyboardInputViewController {
             $0.delaysTouchesBegan = false
             $0.delaysTouchesEnded = false
         }
-        Task.detached(priority: .utility) {
-            await SharedConversionEngine.prewarmed.value.prewarmZenzai()
+        if keyboardLanguage != .simplifiedChinese {
+            SharedConversionEngine.prewarmZenzai()
         }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        if let pinyin {
+            aiKeyboardController.close()
+            textDocumentProxy.unmarkText()
+            pinyin.close()
+            self.pinyin = nil
+            compositionDocument = nil
+            pinyinCommit = nil
+        }
         // Flush learned conversions to disk off the typing path.
         inputManager.persistLearning()
         #if DEBUG
@@ -325,6 +364,7 @@ final class KeyboardViewController: KeyboardInputViewController {
             InputLatencyProbe.measure("├ syncFullAccess") { syncFullAccessStatus() }
             InputLatencyProbe.measure("├ documentDidChange") { aiKeyboardController.documentDidChange() }
             InputLatencyProbe.measure("├ replyAvailability") { aiKeyboardController.refreshReplyAvailability() }
+            if pinyin != nil { scheduleStaleCompositionCheck() }
             InputLatencyProbe.measure("└ markPracticeSeen") { markPracticeKeyboardSeenIfNeeded() }
         }
     }
@@ -365,7 +405,7 @@ final class KeyboardViewController: KeyboardInputViewController {
     /// see from its field binding (marked text doesn't update it).
     private func markPracticeTypedIfNeeded() {
         guard !practiceTypedReported,
-              inputManager.isComposing,
+              (inputManager.isComposing || pinyin?.preedit.isEmpty == false),
               KeyboardSettingsStore.readOnboardingPracticeActive() else { return }
         practiceTypedReported = true
         KeyboardSettingsStore.writeOnboardingPracticeSignal(
@@ -382,6 +422,20 @@ final class KeyboardViewController: KeyboardInputViewController {
     /// apply asynchronously, so a just-issued setMarkedText may not be visible
     /// yet) and drop the buffer if the composition is still gone from the host.
     private func scheduleStaleCompositionCheck() {
+        if let pinyin, !pinyin.preedit.isEmpty {
+            let marked = pinyin.preedit
+            guard isCompositionMissingFromHost(marked) || compositionDocument != textDocumentProxy.documentIdentifier else { return }
+            staleCompositionCheck?.cancel()
+            staleCompositionCheck = Task { [weak self, weak pinyin] in
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                guard !Task.isCancelled, let self, let pinyin, pinyin.preedit == marked else { return }
+                if self.isCompositionMissingFromHost(marked) || self.compositionDocument != self.textDocumentProxy.documentIdentifier {
+                    pinyin.reset()
+                    self.compositionDocument = nil
+                }
+            }
+            return
+        }
         guard inputManager.isComposing else { return }
         let marked = inputManager.markedText
         guard !marked.isEmpty, isCompositionMissingFromHost(marked) else { return }
@@ -565,11 +619,75 @@ final class KeyboardViewController: KeyboardInputViewController {
 
     @MainActor
     func flushBufferToHost() {
+        if pinyin != nil {
+            _ = commitPinyin()
+            return
+        }
         guard inputManager.isComposing else { return }
         let replacement = inputManager.commitText
         finalizeMarkedText(replacement: replacement)
         inputManager.recordCommitForLearning(replacement)
         inputManager.reset()
+    }
+
+    @discardableResult
+    func commitPinyin() -> Bool {
+        guard let pinyin, !pinyin.preedit.isEmpty else { return true }
+        guard compositionDocument == textDocumentProxy.documentIdentifier,
+              let text = pinyin.acceptHighlighted() else { return false }
+        insertPinyinCommit(text)
+        return true
+    }
+
+    private func insertPinyinCommit(_ text: String) {
+        let proxy = textDocumentProxy
+        pinyinCommit = PinyinCommitAnchor(before: compositionLeft + text,
+                                           after: proxy.documentContextAfterInput ?? "")
+        finalizeMarkedText(replacement: text)
+        compositionDocument = nil
+    }
+
+    func clearPinyinCommit() { pinyinCommit = nil }
+
+    private func handlePinyin(_ key: PinyinKey) {
+        guard let pinyin else { return }
+        if let compositionDocument, compositionDocument != textDocumentProxy.documentIdentifier {
+            pinyin.reset()
+            self.compositionDocument = nil
+        }
+        pinyinCommit = nil
+        let commit: String?
+        switch key {
+        case .letter(let letter):
+            if pinyin.preedit.isEmpty {
+                guard letter != "'" else { return }
+                compositionLeft = textDocumentProxy.documentContextBeforeInput ?? ""
+                compositionDocument = textDocumentProxy.documentIdentifier
+            }
+            commit = pinyin.type(letter)
+        case .candidate(let text, let index):
+            commit = pinyin.choose(text, at: index)
+        case .backspace:
+            guard !pinyin.preedit.isEmpty else { textDocumentProxy.deleteBackward(); return }
+            commit = pinyin.backspace()
+        case .space, .enter:
+            if !pinyin.preedit.isEmpty {
+                _ = commitPinyin()
+            } else if case .space = key {
+                textDocumentProxy.insertText(" ")
+            } else {
+                textDocumentProxy.insertText("\n")
+            }
+            return
+        case .literal(let text):
+            if commitPinyin() { textDocumentProxy.insertText(text); pinyinCommit = nil }
+            return
+        case .globe:
+            if commitPinyin() { switchToNextKeyboard() }
+            return
+        }
+        if let commit { insertPinyinCommit(commit) }
+        else { applyMarkedText(pinyin.preedit) }
     }
 
     @MainActor
@@ -689,24 +807,58 @@ extension KeyboardViewController: UIInputViewAudioFeedback {
 /// converter + Zenzai llama context must exist exactly once per process —
 /// a per-controller engine stacks 10+ MB of dirty memory per reopen until
 /// jetsam kills the extension mid-launch.
+@MainActor
 private enum SharedConversionEngine {
-    /// Created and prewarmed once, off the main thread, on first access.
+    private static var task: Task<KanaKanjiAdapter, Never>?
+    private static let managers = NSHashTable<InputManager>.weakObjects()
+
+    static func isAttached(_ manager: InputManager) -> Bool { managers.contains(manager) }
+
+    static func attach(_ manager: InputManager) {
+        managers.add(manager)
+        let engine = task ?? makeEngine()
+        task = engine
+        Task { [weak manager] in
+            let adapter = await engine.value
+            guard let manager, managers.contains(manager) else { return }
+            manager.setAdapter(adapter)
+        }
+    }
+
+    static func prewarmZenzai() {
+        guard let task else { return }
+        Task(priority: .utility) {
+            let engine = await task.value
+            guard self.task == task else { return }
+            await engine.prewarmZenzai()
+        }
+    }
+
+    static func releaseForPinyin() {
+        for manager in managers.allObjects { manager.setAdapter(nil) }
+        managers.removeAllObjects()
+        task = nil
+    }
+
+    /// Reused across Japanese keyboard presentations until the user selects Pinyin.
     /// Learning persists in the App Group so it survives keyboard restarts;
     /// the default temp dir would be purged by iOS.
-    static let prewarmed = Task.detached(priority: .userInitiated) {
-        let adapter = KanaKanjiAdapter(
-            supportDirectoryURL: AppGroup.sharedContainerURL?
-                .appendingPathComponent("conversion-learning", isDirectory: true),
-            // User opt-out AND the latency gate's persisted verdict (auto-off
-            // when this device proved too slow; re-probes on a new build).
-            // Read once here because the adapter (and its llama context) is
-            // process-lifetime; changes apply when iOS next recycles the
-            // extension process.
-            zenzaiUserEnabled: KeyboardSettingsStore.readZenzaiEnabled()
-                && !KeyboardSettingsStore.isZenzaiAutoDisabled()
-        )
-        await adapter.prewarm()
-        return adapter
+    private static func makeEngine() -> Task<KanaKanjiAdapter, Never> {
+        Task.detached(priority: .userInitiated) {
+            let adapter = KanaKanjiAdapter(
+                supportDirectoryURL: AppGroup.sharedContainerURL?
+                    .appendingPathComponent("conversion-learning", isDirectory: true),
+                // User opt-out AND the latency gate's persisted verdict (auto-off
+                // when this device proved too slow; re-probes on a new build).
+                // Read once here because the adapter (and its llama context) is
+                // shared across Japanese presentations; changes apply when the
+                // engine is recreated.
+                zenzaiUserEnabled: KeyboardSettingsStore.readZenzaiEnabled()
+                    && !KeyboardSettingsStore.isZenzaiAutoDisabled()
+            )
+            await adapter.prewarm()
+            return adapter
+        }
     }
 }
 

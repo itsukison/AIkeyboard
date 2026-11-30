@@ -31,6 +31,7 @@ final class AIKeyboardController: ObservableObject {
     private var inputManager: InputManager {
         controller?.inputManager ?? fallbackInputManager
     }
+    private let pinyinAction = PinyinRewriteAction()
     private var rewriteTask: Task<Void, Never>?
     /// Where the user scrolled while a batch was still streaming in, including
     /// onto a shimmer placeholder. `nil` means they never took over, so
@@ -81,8 +82,14 @@ final class AIKeyboardController: ObservableObject {
     }
 
     func canOpenAI() -> Bool {
-        guard !inputManager.isComposing else { return true }
         guard let controller else { return false }
+        if let pinyin = controller.pinyin {
+            return !pinyin.preedit.isEmpty || controller.pinyinCommit != nil
+                || !(controller.textDocumentProxy.documentContextBeforeInput ?? "").isEmpty
+                || !(controller.textDocumentProxy.documentContextAfterInput ?? "").isEmpty
+                || !(controller.textDocumentProxy.selectedText ?? "").isEmpty
+        }
+        guard !inputManager.isComposing else { return true }
         return (try? InputCapture.capture(from: controller.textDocumentProxy.ai)) != nil
     }
 
@@ -200,7 +207,7 @@ final class AIKeyboardController: ObservableObject {
             return
         }
 
-        if inputManager.isComposing {
+        if inputManager.isComposing || controller.pinyin?.preedit.isEmpty == false {
             controller.flushBufferToHost()
         }
 
@@ -298,6 +305,12 @@ final class AIKeyboardController: ObservableObject {
             isMovingCursorInternally = true
             replaceTask = Task { [weak self] in
                 do {
+                    if controller.pinyin != nil {
+                        let current = try await PinyinRewriteCapture.capture(from: controller.textDocumentProxy.ai, afterCommit: nil)
+                        guard current.documentIdentifierString == capture.documentIdentifierString,
+                              current.beforeCursor == capture.beforeCursor,
+                              current.afterCursor == capture.afterCursor else { throw ReplacementError.contextChanged }
+                    }
                     try await WholeInputReplacementEngine.replaceFullDocument(
                         capture: capture,
                         with: replacement,
@@ -388,13 +401,14 @@ final class AIKeyboardController: ObservableObject {
 
     private func runFresh(prompt: UserPrompt) {
         guard let controller else { return }
+        if controller.pinyin != nil, case .generating = state { return }
         replyContext = nil
 
         // Selection mode: rewrite only the highlighted text. Checked before the
         // composing flush — flushing would `insertText` into the selection and
         // destroy it. A selection during active composition is not a real state,
         // so composing keeps the whole-input path.
-        if !inputManager.isComposing,
+        if !inputManager.isComposing, controller.pinyin?.preedit.isEmpty != false,
            let selected = controller.textDocumentProxy.ai.selectedText,
            !selected.isEmpty {
             let capture: WholeInputCapture
@@ -411,6 +425,10 @@ final class AIKeyboardController: ObservableObject {
             return
         }
 
+        if controller.pinyin != nil {
+            runPinyinRewrite(prompt: prompt, controller: controller)
+            return
+        }
         let didFlush = inputManager.isComposing
         if didFlush {
             controller.flushBufferToHost()
@@ -483,6 +501,43 @@ final class AIKeyboardController: ObservableObject {
             self.rewriteTask = nil
             self.fire(prompt: prompt, capture: capture, inputText: capture.targetText, refinement: nil, existing: [])
         }
+    }
+
+    private func runPinyinRewrite(prompt: UserPrompt, controller: KeyboardViewController) {
+        let proxy = controller.textDocumentProxy.ai
+        let document = proxy.documentIdentifier
+        let task = pinyinAction.begin(from: proxy, prepare: {
+            guard controller.commitPinyin() else {
+                state = .error(prompt: prompt, message: "请先选定拼音候选词")
+                return false
+            }
+            guard passGates(prompt: prompt) else { return false }
+            // The progress UI needs an identifier while the host settles.
+            // Only a verified capture from the reader is passed to fire().
+            guard let pending = try? WholeInputCapture.make(
+                beforeCursor: "", selectedText: "", afterCursor: "",
+                documentIdentifierString: document?.uuidString,
+                maxCharacters: InputCapture.maxCharacters, allowEmpty: true
+            ) else { return false }
+            generationSegments = []
+            state = .generating(prompt: prompt, capture: pending, refinement: nil, existing: [], pending: Self.candidateCount)
+            isMovingCursorInternally = true
+            return true
+        }, anchor: { controller.pinyinCommit }) { [weak self, weak controller] result in
+            guard let self, let controller else { return }
+            self.isMovingCursorInternally = false
+            self.rewriteTask = nil
+            controller.clearPinyinCommit()
+            guard controller.textDocumentProxy.documentIdentifier == document else { self.close(); return }
+            switch result {
+            case .success(let capture):
+                self.fire(prompt: prompt, capture: capture, inputText: capture.targetText, refinement: nil, existing: [])
+            case .failure(let error):
+                let tooLong = error as? WholeInputCaptureError == .tooLong
+                self.state = .error(prompt: prompt, message: tooLong ? "改写最多支持 2,000 个字符" : "无法读取整段文字，请重试")
+            }
+        }
+        if let task { rewriteTask = task }
     }
 
     /// The consent / cloud-toggle / full-access / sign-in gates. Sets the

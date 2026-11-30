@@ -41,6 +41,9 @@ playground.xcworkspace
 .build/
 .swiftpm/
 Packages/
+!/Packages/
+/Packages/*
+!/Packages/ChinesePinyin/
 Package.pins
 Package.resolved
 

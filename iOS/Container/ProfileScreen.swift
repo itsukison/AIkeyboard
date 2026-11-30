@@ -1254,6 +1254,8 @@ private struct KeyboardSettingsView: View {
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var overlay: AppOverlay
     @StateObject private var keyboardStatus = KeyboardStatusContext(bundleId: "com.core7.keigobutton.keyboard")
+    @AppStorage(KeyboardSettingsStore.keyboardLanguageKey, store: KeyboardSettingsStore.sharedDefaults)
+    private var inputLanguage = KeyboardLanguage.japanese
     @Binding var selection: KeyboardPreferences.KeyboardStyle
     @AppStorage(KeyboardSettingsStore.keyClickSoundEnabledKey, store: KeyboardSettingsStore.sharedDefaults)
     private var keyClickSoundEnabled = true
@@ -1273,19 +1275,21 @@ private struct KeyboardSettingsView: View {
             VStack(alignment: .leading, spacing: 0) {
                 ProfileSectionTitle("入力方式")
 
-                HStack(spacing: BikeyMetrics.Spacing.m) {
-                    ForEach(InputStyleOption.selectable, id: \.self) { style in
-                        InputStyleSelectionCard(
-                            style: style,
-                            isSelected: selection == style,
-                            onTap: {
-                                selection = style
-                                KeyboardSettingsStore.writeKeyboardStyle(style)
-                            }
-                        )
+                PinyinLanguagePicker(language: $inputLanguage)
+                if inputLanguage != .simplifiedChinese {
+                    HStack(spacing: BikeyMetrics.Spacing.m) {
+                        ForEach(InputStyleOption.selectable, id: \.self) { style in
+                            InputStyleSelectionCard(
+                                style: style,
+                                isSelected: selection == style,
+                                onTap: {
+                                    selection = style
+                                    KeyboardSettingsStore.writeKeyboardStyle(style)
+                                }
+                            )
+                        }
                     }
                 }
-                .padding(.top, BikeyMetrics.Spacing.s)
 
                 ProfileListCard(rows: [
                     .init(

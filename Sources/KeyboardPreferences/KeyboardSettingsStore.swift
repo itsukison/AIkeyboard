@@ -36,6 +36,7 @@ public enum KeyboardKeySizePreset: String, Codable, Sendable, CaseIterable {
 public enum KeyboardLanguage: String, Codable, Sendable, CaseIterable {
     case japanese
     case english
+    case simplifiedChinese
 }
 
 public enum KeyboardSettingsStore {

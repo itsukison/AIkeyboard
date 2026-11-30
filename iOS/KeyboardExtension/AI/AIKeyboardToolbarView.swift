@@ -13,6 +13,8 @@ struct AIKeyboardToolbarView: View {
     let onSelectPrediction: (Candidate) -> Void
     let onTriggerHaptic: () -> Void
 
+    var pinyinCandidates: AnyView? = nil
+
     var body: some View {
         Group {
             if let isOverflow = mainBarMode {
@@ -65,6 +67,21 @@ struct AIKeyboardToolbarView: View {
         }
     }
 
+    @ViewBuilder
+    private var candidateStrip: some View {
+        if let pinyinCandidates { pinyinCandidates }
+        else {
+            CandidateBar(
+                inputManager: inputManager,
+                horizontalPadding: 0,
+                firstCandidateLeadingPadding: 7,
+                onTriggerHaptic: onTriggerHaptic,
+                onSelect: onSelectCandidate,
+                onSelectPrediction: onSelectPrediction
+            )
+        }
+    }
+
     private var signedOutBar: some View {
         HStack(spacing: 0) {
             if aiController.updateAvailable {
@@ -87,14 +104,7 @@ struct AIKeyboardToolbarView: View {
             Spacer()
                 .frame(width: 8)
 
-            CandidateBar(
-                inputManager: inputManager,
-                horizontalPadding: 0,
-                firstCandidateLeadingPadding: 7,
-                onTriggerHaptic: onTriggerHaptic,
-                onSelect: onSelectCandidate,
-                onSelectPrediction: onSelectPrediction
-            )
+            candidateStrip
         }
         .padding(.horizontal, 6)
     }
@@ -153,14 +163,7 @@ struct AIKeyboardToolbarView: View {
                 Spacer()
                     .frame(width: 8)
 
-                CandidateBar(
-                    inputManager: inputManager,
-                    horizontalPadding: 0,
-                    firstCandidateLeadingPadding: 7,
-                    onTriggerHaptic: onTriggerHaptic,
-                    onSelect: onSelectCandidate,
-                    onSelectPrediction: onSelectPrediction
-                )
+                candidateStrip
             } else {
                 Spacer()
                     .frame(width: 6)

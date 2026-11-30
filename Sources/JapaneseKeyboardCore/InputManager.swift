@@ -105,7 +105,7 @@ public final class InputManager: ObservableObject {
         self.kanaTapCycleTimeout = kanaTapCycleTimeout
     }
 
-    public func setAdapter(_ adapter: KanaKanjiAdapter) {
+    public func setAdapter(_ adapter: KanaKanjiAdapter?) {
         self.adapter = adapter
         if !buffer.isEmpty {
             refresh()

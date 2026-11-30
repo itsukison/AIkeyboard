@@ -30,6 +30,8 @@ public enum FullDocumentReadResult: Equatable, Sendable {
 public struct FullDocumentReader {
     private let proxy: TextDocumentProxying
     private let maxCharacters: Int
+    private let requiresExactHops: Bool
+    private let document: UUID?
     private let maxIterationsPerDirection: Int
     private let settle: () async -> Void
 
@@ -37,9 +39,12 @@ public struct FullDocumentReader {
         proxy: TextDocumentProxying,
         maxCharacters: Int = InputCapture.maxCharacters,
         maxIterationsPerDirection: Int = 40,
+        requiresExactHops: Bool = false,
         settle: @escaping () async -> Void = { try? await Task.sleep(nanoseconds: 50_000_000) }
     ) {
         self.proxy = proxy
+        self.requiresExactHops = requiresExactHops
+        self.document = proxy.documentIdentifier
         self.maxCharacters = maxCharacters
         self.maxIterationsPerDirection = maxIterationsPerDirection
         self.settle = settle
@@ -50,6 +55,7 @@ public struct FullDocumentReader {
         // needs the walk in the first place.
         guard (proxy.selectedText ?? "").isEmpty else { return .failed }
 
+        let original = windowSignature()
         let backward = await walk(.backward)
         await restore(hopsToward: .forward, count: backward.moved)
         guard case .completed(let stitchedBefore) = backward.outcome else {
@@ -67,6 +73,7 @@ public struct FullDocumentReader {
 
         // The cursor must be back where it started: the stitched text has to
         // agree with the windows visible right now, or the walk drifted.
+        if requiresExactHops && (windowSignature() != original || !sameDocument) { return .failed }
         let currentBefore = proxy.documentContextBeforeInput ?? ""
         let currentAfter = proxy.documentContextAfterInput ?? ""
         guard stitchedBefore.hasSuffix(currentBefore), stitchedAfter.hasPrefix(currentAfter) else {
@@ -96,7 +103,7 @@ public struct FullDocumentReader {
         var iterations = 0
 
         while true {
-            if Task.isCancelled { return (.failed, moved) }
+            if Task.isCancelled || !sameDocument { return (.failed, moved) }
             if stitched.count > maxCharacters { return (.tooLong, moved) }
             if iterations >= maxIterationsPerDirection { return (.failed, moved) }
             iterations += 1
@@ -105,6 +112,7 @@ public struct FullDocumentReader {
             if window.isEmpty {
                 // Paragraph boundary or document edge — probe one character.
                 let signature = windowSignature()
+                if requiresExactHops && signature == "\u{1F}" { return (.failed, moved) }
                 proxy.adjustTextPosition(byCharacterOffset: direction == .backward ? -1 : 1)
                 await settle()
                 if windowSignature() == signature {
@@ -118,6 +126,21 @@ public struct FullDocumentReader {
                 continue
             }
 
+            if requiresExactHops {
+                // Identical text at adjacent window boundaries must not be deduplicated.
+                // Verify that the entire hop appears on the opposite side of the caret.
+                let original = windowSignature()
+                let backward = direction == .backward
+                proxy.adjustTextPosition(byCharacterOffset: backward ? -window.count : window.count)
+                await settle()
+                guard sameDocument else { return (.failed, moved) }
+                let crossed = readWindow(backward ? .forward : .backward)
+                guard windowSignature() != original else { return (.failed, moved + window.count) }
+                moved += window.count
+                guard backward ? crossed.hasPrefix(window) : crossed.hasSuffix(window) else { return (.failed, moved) }
+                stitched = backward ? window + stitched : stitched + window
+                continue
+            }
             let added = merge(window, into: &stitched, direction: direction)
             if added == 0 {
                 // The window is entirely text we already have and the cursor is
@@ -137,7 +160,7 @@ public struct FullDocumentReader {
     private func restore(hopsToward direction: Direction, count: Int) async {
         var remaining = count
         var iterations = 0
-        while remaining > 0 && iterations < maxIterationsPerDirection * 2 {
+        while remaining > 0 && sameDocument && iterations < maxIterationsPerDirection * 2 {
             iterations += 1
             let window = readWindow(direction)
             let step = window.isEmpty ? 1 : min(remaining, window.count)
@@ -178,6 +201,10 @@ public struct FullDocumentReader {
             k -= 1
         }
         return 0
+    }
+
+    private var sameDocument: Bool {
+        !requiresExactHops || proxy.documentIdentifier == document
     }
 
     private func windowSignature() -> String {

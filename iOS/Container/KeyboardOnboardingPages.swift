@@ -8,6 +8,8 @@ import UIKit
 struct KeyboardInputStylePage: View {
     let progress: Double
     let onBack: (() -> Void)?
+    @AppStorage(KeyboardSettingsStore.keyboardLanguageKey, store: KeyboardSettingsStore.sharedDefaults)
+    private var inputLanguage = KeyboardLanguage.japanese
     @Binding var selectedStyle: KeyboardPreferences.KeyboardStyle
     var onSkip: (() -> Void)? = nil
     let onContinue: () -> Void
@@ -30,16 +32,18 @@ struct KeyboardInputStylePage: View {
                     )
                     .padding(.top, 24)
 
-                    HStack(spacing: 12) {
-                        ForEach(InputStyleOption.selectable, id: \.self) { style in
-                            InputStyleSelectionCard(
-                                style: style,
-                                isSelected: selectedStyle == style,
-                                onTap: { selectedStyle = style }
-                            )
+                    PinyinLanguagePicker(language: $inputLanguage)
+                    if inputLanguage != .simplifiedChinese {
+                        HStack(spacing: 12) {
+                            ForEach(InputStyleOption.selectable, id: \.self) { style in
+                                InputStyleSelectionCard(
+                                    style: style,
+                                    isSelected: selectedStyle == style,
+                                    onTap: { selectedStyle = style }
+                                )
+                            }
                         }
                     }
-                    .padding(.top, 8)
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 16)
