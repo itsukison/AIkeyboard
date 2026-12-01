@@ -35,3 +35,5 @@ Apple Messages on iOS 18.6 and 26.5 also committed 见面 for `jianmain` and ope
 On the same iPhone, repeat these inputs in Notes and Messages with Apple’s Simplified Pinyin QWERTY keyboard and this prototype. Record iOS version, autocorrection settings, first three candidates, extra taps, and key-to-candidate latency. Verify cold-start offline conversion with Full Access off. With AI access enabled, type 我们明天, compose jianmian, then tap Rewrite before Space. Repeat in the middle of a message and after choosing a different candidate. Test accepting and dismissing the result.
 
 Use the existing DEBUG memory probe on an older supported iPhone. Record the peak during cold launch, rapid typing, language switching and the Rewrite overlay. The project target is below 40 MB. Device memory, host timing and Mandarin typists’ comparison with Apple remain hands-on checks.
+
+[Mac mini setup, simulator commands, and remaining acceptance checks](HANDOFF.md)
