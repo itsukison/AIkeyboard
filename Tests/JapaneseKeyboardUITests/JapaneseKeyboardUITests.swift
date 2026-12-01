@@ -456,10 +456,10 @@ final class NativePadLayoutTests: XCTestCase {
     private func caps(in layout: KeyboardLayout) -> [[(x: Double, width: Double)]] {
         let inputWidth = layout.inputWidth(for: totalWidth)
         return layout.itemRows.map { row in
-            let cells = zip(row, row.map { $0.width(forRowWidth: totalWidth, inputWidth: inputWidth) })
-                .map { item, cap in
-                    cap.map { $0 + item.edgeInsets.leading + item.edgeInsets.trailing }
-                }
+            let cells: [Double?] = row.map { item in
+                guard let cap = item.width(forRowWidth: totalWidth, inputWidth: inputWidth) else { return nil }
+                return Double(cap + item.edgeInsets.leading + item.edgeInsets.trailing)
+            }
             let fixed = cells.compactMap { $0 }.reduce(0, +)
             let flexible = Double(cells.filter { $0 == nil }.count)
             let available = flexible > 0 ? (totalWidth - fixed) / flexible : 0

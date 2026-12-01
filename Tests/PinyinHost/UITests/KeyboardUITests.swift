@@ -2,19 +2,22 @@ import XCTest
 
 final class KeyboardUITests: XCTestCase {
     @MainActor func testRewriteDuringComposition() throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("This practice-response test requires a disposable simulator.")
+        #else
         let app = XCUIApplication()
         app.launchArguments = ["--prototype"]
         app.launch()
         let editor = app.textViews["draft"]
         XCTAssertTrue(editor.waitForExistence(timeout: 8))
-        let split = app.buttons["分词"].firstMatch
-        XCTAssertTrue(split.waitForExistence(timeout: 6), app.debugDescription)
-        for c in "jianmian" {
+        let space = app.buttons["pinyin.space"].firstMatch
+        XCTAssertTrue(space.waitForExistence(timeout: 6), app.debugDescription)
+        for c in "jianmain" {
             let key = app.buttons[String(c)].firstMatch
             XCTAssertTrue(key.exists, app.debugDescription)
             key.tap()
         }
-        XCTAssertTrue(app.buttons["见面"].firstMatch.waitForExistence(timeout: 3), app.debugDescription)
+        XCTAssertTrue(app.buttons["捡main"].firstMatch.waitForExistence(timeout: 3), app.debugDescription)
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "Prototype-candidates"
         screenshot.lifetime = .keepAlways
@@ -22,7 +25,7 @@ final class KeyboardUITests: XCTestCase {
         let rewrite = app.buttons["敬語"].firstMatch
         XCTAssertTrue(rewrite.exists, app.debugDescription)
         rewrite.tap()
-        let predicate = NSPredicate(format: "value == %@", "我们明天见面，行吗？")
+        let predicate = NSPredicate(format: "value == %@", "我们明天捡main，行吗？")
         let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: editor)], timeout: 5)
         XCTAssertEqual(result, .completed, app.debugDescription)
         let replace = app.staticTexts["ご確認のほど、よろしくお願いいたします。"].firstMatch
@@ -30,6 +33,7 @@ final class KeyboardUITests: XCTestCase {
         replace.tap()
         let replaced = NSPredicate(format: "value == %@", "ご確認のほど、よろしくお願いいたします。")
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: replaced, object: editor)], timeout: 8), .completed, app.debugDescription)
+        #endif
     }
 
     @MainActor func testContainerOptInAndSwitchBack() throws {
@@ -43,17 +47,17 @@ final class KeyboardUITests: XCTestCase {
             XCTAssertTrue(option.waitForExistence(timeout: 8), container.debugDescription)
             option.tap()
             host.launch()
-            let split = host.buttons["分词"].firstMatch
+            let space = host.buttons["pinyin.space"].firstMatch
             if chinese {
-                XCTAssertTrue(split.waitForExistence(timeout: 8), host.debugDescription)
+                XCTAssertTrue(space.waitForExistence(timeout: 8), host.debugDescription)
                 for c in "womem" { host.buttons[String(c)].firstMatch.tap() }
                 XCTAssertTrue(host.buttons["我们"].firstMatch.waitForExistence(timeout: 4))
-                host.buttons["空格"].firstMatch.tap()
+                host.buttons["pinyin.space"].firstMatch.tap()
                 XCTAssertEqual(host.textViews["draft"].value as? String, "我们")
             } else {
                 let k = host.descendants(matching: .any).matching(NSPredicate(format: "label ==[c] %@", "k")).firstMatch
                 XCTAssertTrue(k.waitForExistence(timeout: 8), host.debugDescription)
-                XCTAssertFalse(split.exists)
+                XCTAssertFalse(space.exists)
                 k.tap()
                 host.descendants(matching: .any).matching(NSPredicate(format: "label ==[c] %@", "a")).firstMatch.tap()
                 XCTAssertEqual(host.textViews["draft"].value as? String, "か")

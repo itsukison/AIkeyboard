@@ -13,7 +13,7 @@ targets:
     sources: [Host]
     settings:
       base:
-        CODE_SIGN_ENTITLEMENTS: Host/Host.entitlements
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]": Host/Host.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: dev.keigo.pinyintest
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
   HostUITests:

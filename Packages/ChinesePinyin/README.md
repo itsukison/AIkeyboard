@@ -2,7 +2,7 @@
 
 Choose **简体中文 · 拼音** in onboarding or the container’s keyboard settings, then reopen the keyboard in a text field. Japanese is the default. Pinyin conversion uses a local Rime session and works independently of the AI service. The prototype uses fixed dictionary weights so the same input can be compared across clean installations.
 
-Type continuous pinyin, swipe the candidate row or expand it to see more choices. Tap a candidate or press Space to accept. A prefix choice leaves the rest composing. The Rewrite button accepts the highlighted conversion and reads the whole field, including text after the cursor. The existing prompt determines the rewrite language and style. Consent, Full Access and sign-in still apply.
+Type continuous pinyin, swipe the candidate row or expand it to see more choices. Tap a candidate or press Space (选定) to accept. Return (确认) commits the spelling. Shift enters uppercase letters, including within a Chinese phrase. A prefix choice leaves the rest composing. The Rewrite button accepts the highlighted conversion and reads the whole field, including text after the cursor. The existing prompt determines the rewrite language and style. Consent, Full Access and sign-in still apply.
 
 ## Engine and data
 
@@ -13,6 +13,8 @@ The dictionary comes from rime-pinyin-simp revision 0c6861ef7420ee780270ca6d993d
 ## Verification
 
 Run the engine tests with `swift test --package-path Packages/ChinesePinyin` from the repository root. Generate the Xcode project and run the KeigoButton scheme for the extension, container, existing Japanese regressions and JapaneseKeyboardAITests. The pinyin Rewrite tests exercise host delays, partial windows, a double tap, replacement and the 1,999/2,000/2,001 boundaries.
+
+### Earlier simulator prototype
 
 The Apple column records the first three visible candidates from a fresh iPhone 17 Pro simulator on iOS 26.5. The prototype column uses the bundled dictionary. For `mingtin`, the initial prototype ranked 明天 seventh. Adding the missing-vowel spelling for `tian` and `dian` moved it to first place.
 
@@ -32,8 +34,24 @@ Apple Messages on iOS 18.6 and 26.5 also committed 见面 for `jianmain` and ope
 
 [Simulator screenshot while jianmian is still composing](../../docs/assets/screenshots/pinyin/rewrite-during-composition.png)
 
-On the same iPhone, repeat these inputs in Notes and Messages with Apple’s Simplified Pinyin QWERTY keyboard and this prototype. Record iOS version, autocorrection settings, first three candidates, extra taps, and key-to-candidate latency. Verify cold-start offline conversion with Full Access off. With AI access enabled, type 我们明天, compose jianmian, then tap Rewrite before Space. Repeat in the middle of a message and after choosing a different candidate. Test accepting and dismissing the result.
+## iPhone 14 comparison · December 1, 2026
 
-Use the existing DEBUG memory probe on an older supported iPhone. Record the peak during cold launch, rapid typing, language switching and the Rewrite overlay. The project target is below 40 MB. Device memory, host timing and Mandarin typists’ comparison with Apple remain hands-on checks.
+Apple’s Simplified Pinyin QWERTY keyboard and the extension were tested on the same iPhone 14 running iOS 27.2.1 (24B156). Apple’s existing keyboard settings and learned history were preserved. The bundled dictionary has fixed weights. The device reference replaces the earlier simulator expectation that `jianmain` should autocorrect to 见面.
 
-[Mac mini setup, simulator commands, and remaining acceptance checks](HANDOFF.md)
+| Input | First three candidates on Apple’s keyboard | Space or Rewrite target |
+| --- | --- | --- |
+| `womenmingtianjianmian` | 我们明天见面、我们明天见面再说、我们明天 | 我们明天见面 |
+| `womem` | 我们、我们的、我门 | 我们 |
+| `jianmain` | 捡main、见、件 | 捡main |
+| `nishi` | 不是、你是、你试 | 不是 |
+| `mingtin` | 铭庭、名印、明引 | 铭庭 |
+
+The standalone Rime regression checks all 15 positions. On the phone, both keyboards accepted each highlighted conversion with one Space after the same letter taps. Apple occasionally used 我闷 in the third position for `womem`. The five comparisons describe this phone and its input history. Other phrases and personalized suggestions can rank differently. The local dictionary supplement and spelling rules are in [Tools](Tools).
+
+With a signed-in development account, Full Access and Cloud AI enabled, a double tap on the prompt before Space sent one request containing exactly 我们明天捡main，行吗？. The returned card could replace the full draft. Dismissal preserved the converted draft, and editing the field while the result was open protected the new contents. Notes also returned a live result for 捡main. Messages returned a live result in an unsent recipientless draft during the earlier correction run.
+
+The host’s proxy delivered cursor movements in batches and changed its context-window size at a stationary caret. The regression uses a 2,000-character synthetic document with delayed moves and variable windows. On the phone, exact 1,999- and 2,000-character payloads returned live results. At 2,001 the keyboard displayed the length error. The extension’s DEBUG footprint sampler reached **30.80 MiB** across cold launches, typing and Rewrite, below the 40 MB target. A separate Instruments typing sample peaked at **26.74 MiB**.
+
+Xcode 26.6 passed 267 app tests and all three cross-app tests on the iOS 26.5 simulator. The cross-app Rewrite test composes `jianmain` in the middle of a draft and accepts the practice replacement. Test-host practice settings and prompt fixtures are limited to the simulator.
+
+[Setup and device reproduction steps](HANDOFF.md)

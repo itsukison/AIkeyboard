@@ -79,6 +79,24 @@ struct PinyinRewriteCaptureTests {
         #expect(partial.cursor == 4)
     }
 
+    @Test func readsLongDraftWhenHostBatchesCursorUpdatesAndResizesWindows() async throws {
+        let text = String((0..<2000).map { Character(UnicodeScalar(0x4E00 + $0)!) })
+        let proxy = WindowedFakeProxy(text: text, cursor: 1996, maxWindow: 302)
+        var pending: [Int] = []
+        var ticks = 0
+        proxy.deferAdjustment = { pending.append($0) }
+        let capture = try await PinyinRewriteCapture.capture(from: proxy, afterCommit: nil) {
+            ticks += 1
+            if ticks.isMultiple(of: 4) {
+                pending.forEach(proxy.applyAdjustment)
+                pending.removeAll()
+                proxy.maxWindow = 300
+            }
+        }
+        #expect(capture.targetText == text)
+        #expect(proxy.cursor == 1996)
+    }
+
     @Test func preservesDuplicateTextAcrossWindows() async throws {
         let proxy = WindowedFakeProxy(text: "明天见见你", maxWindow: 3)
         let capture = try await PinyinRewriteCapture.capture(from: proxy, afterCommit: nil, settle: {})

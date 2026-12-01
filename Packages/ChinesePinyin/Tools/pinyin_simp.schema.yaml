@@ -8,7 +8,7 @@ engine:
   segmentors: [abc_segmentor, fallback_segmentor]
   translators: [script_translator]
 speller:
-  alphabet: abcdefghijklmnopqrstuvwxyz
+  alphabet: abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ
   delimiter: " '"
   algebra:
     - erase/^(hm|m|n|ng)$/
@@ -16,11 +16,11 @@ speller:
     - derive/^([nl])ue$/$1ve/
     - derive/^([jqxy])u/$1v/
     - derive/([aeiou])ng$/$1gn/
-    - derive/([iu])a(o|ng?)$/a$1$2/
+    # Keep the literal spelling "main" available in mixed Chinese/Latin input.
+    - derive/^(?!mian$)(.*)([iu])a(o|ng?)$/$1a$2$3/
     - derive/ong$/on/
     - derive/ao$/oa/
     - derive/en$/em/
-    - derive/^([dt])ian$/$1in/
 translator:
   dictionary: pinyin_simp
   enable_sentence: true

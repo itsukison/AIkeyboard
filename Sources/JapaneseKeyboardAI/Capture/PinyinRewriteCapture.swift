@@ -38,7 +38,8 @@ public enum PinyinRewriteCapture {
             }
             guard ready else { throw PinyinCaptureError.incomplete }
         }
-        let reader = FullDocumentReader(proxy: proxy, requiresExactHops: true, settle: settle)
+        let reader = FullDocumentReader(proxy: proxy, maxIterationsPerDirection: InputCapture.maxCharacters + 1,
+                                        requiresExactHops: true, settle: settle)
         switch await reader.read() {
         case .tooLong: throw WholeInputCaptureError.tooLong
         case .failed: throw PinyinCaptureError.incomplete

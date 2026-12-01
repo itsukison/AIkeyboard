@@ -12,6 +12,7 @@ final class Host: UIResponder, UIApplicationDelegate {
         let controller = UIViewController()
         controller.view.backgroundColor = .systemBackground
         let editor = Editor()
+        #if targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("--prototype") {
             // Seed only the disposable simulator's App Group, using the local practice response.
             let preferences = UserDefaults(suiteName: "group.com.core7.keigobutton")!
@@ -23,6 +24,9 @@ final class Host: UIResponder, UIApplicationDelegate {
             ]
             preferences.set(try! JSONSerialization.data(withJSONObject: [prompt]), forKey: "userPromptEntries")
             preferences.synchronize()
+        }
+        #endif
+        if ProcessInfo.processInfo.arguments.contains("--prototype") {
             editor.text = "我们明天，行吗？"
             editor.selectedRange = NSRange(location: 4, length: 0)
         }

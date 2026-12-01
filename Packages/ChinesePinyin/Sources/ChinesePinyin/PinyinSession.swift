@@ -32,6 +32,11 @@ public final class PinyinSession: ObservableObject {
         return refresh()
     }
 
+    public func confirmSpelling() -> String? {
+        guard session != 0, !preedit.isEmpty, pinyin_key(session, 0xff0d) else { return nil }
+        return refresh()
+    }
+
     public func backspace() -> String? {
         guard session != 0, !preedit.isEmpty else { return nil }
         _ = pinyin_key(session, 0xff08)

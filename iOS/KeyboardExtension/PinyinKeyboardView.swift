@@ -15,6 +15,7 @@ struct PinyinKeyboardView: View {
     let needsGlobe: Bool
     let press: (PinyinKey) -> Void
     @State private var numbers = false
+    @State private var shifted = false
     @State private var expanded = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -30,11 +31,13 @@ struct PinyinKeyboardView: View {
                         GeometryReader { geometry in
                             HStack(spacing: 0) {
                                 if row == "zxcvbnm" {
-                                    key("分词", width: geometry.size.width * 0.15) { press(.letter("'")) }
+                                    key("大写", width: geometry.size.width * 0.15) { shifted.toggle() }
                                 }
                                 ForEach(Array(row), id: \.self) { character in
-                                    key(String(character), width: geometry.size.width / 10, letter: !numbers) {
-                                        press(numbers ? .literal(String(character)) : .letter(character))
+                                    let value = shifted ? Character(character.uppercased()) : character
+                                    key(String(value), width: geometry.size.width / 10, letter: !numbers) {
+                                        shifted = false
+                                        press(numbers ? .literal(String(value)) : .letter(value))
                                     }
                                 }
                                 if row == "zxcvbnm" || row == ")？！：；、" {
@@ -45,10 +48,11 @@ struct PinyinKeyboardView: View {
                         }
                     }
                     HStack(spacing: 0) {
-                        key(numbers ? "拼音" : "123") { numbers.toggle() }
+                        key(numbers ? "拼音" : "123") { shifted = false; numbers.toggle() }
                         if needsGlobe { key("🌐") { press(.globe) } }
                         if session.preedit.isEmpty { key("，") { press(.literal("，")) } }
-                        key("空格", letter: true) { press(.space) }.frame(maxWidth: .infinity)
+                        if !numbers && !session.preedit.isEmpty { key("分词") { press(.letter("'")) } }
+                        key(session.preedit.isEmpty ? "空格" : "选定", letter: true) { press(.space) }.accessibilityIdentifier("pinyin.space").frame(maxWidth: .infinity)
                             .layoutPriority(1)
                         if session.preedit.isEmpty { key("。") { press(.literal("。")) } }
                         key(session.preedit.isEmpty ? "换行" : "确认") { press(.enter) }
@@ -130,9 +134,11 @@ struct PinyinKeyboardView: View {
         return Button(action: action) {
             Group {
                 switch label {
+                case "大写": Image(systemName: shifted ? "shift.fill" : "shift").font(.system(size: 20))
                 case "⌫": Image(systemName: "delete.left").font(.system(size: 20))
                 case "🌐": Image(systemName: "globe").font(.system(size: 20))
                 case "换行", "确认": Image(systemName: "return").font(.system(size: 19))
+                case "选定": Text(label).font(.body)
                 case "空格":
                     Text("拼音")
                         .font(.caption2)
@@ -152,7 +158,7 @@ struct PinyinKeyboardView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(PinyinPressStyle(repeating: repeats, feedback: feedback))
-        .frame(width: width ?? (label == "空格" ? nil : (label == "换行" || label == "确认") ? 56 : 41))
+        .frame(width: width ?? ((label == "空格" || label == "选定") ? nil : (label == "换行" || label == "确认") ? 56 : 41))
         .accessibilityLabel(label == "⌫" ? "删除" : label == "🌐" ? "下一个键盘" : label)
     }
 }

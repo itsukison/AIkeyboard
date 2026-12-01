@@ -11,6 +11,9 @@ e341598343a0f0f2035bb1aafc34a7f3bb7887deeecb3f60796262aaa2983e6b  source/pinyin_
 9abea526a506ca343bdd46faef76af7cd5281f545232057596b0b094e1486194  rime.zip
 SUMS
 )
+# Rime keeps the first weight for duplicate entries.
+mv "$work/source/pinyin_simp.dict.yaml" "$work/upstream.yaml"
+sed '/^\.\.\.$/r phrases.tsv' "$work/upstream.yaml" > "$work/source/pinyin_simp.dict.yaml"
 unzip -q "$work/rime.zip" -d "$work"
 sdk="$work/librime-static.xcframework/macos-arm64_x86_64"
 clang++ -std=c++17 -I"$sdk/Headers" deploy.cpp "$sdk/librime.a" -o "$work/deploy"

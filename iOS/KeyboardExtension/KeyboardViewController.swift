@@ -670,15 +670,13 @@ final class KeyboardViewController: KeyboardInputViewController {
         case .backspace:
             guard !pinyin.preedit.isEmpty else { textDocumentProxy.deleteBackward(); return }
             commit = pinyin.backspace()
-        case .space, .enter:
-            if !pinyin.preedit.isEmpty {
-                _ = commitPinyin()
-            } else if case .space = key {
-                textDocumentProxy.insertText(" ")
-            } else {
-                textDocumentProxy.insertText("\n")
-            }
+        case .space:
+            if pinyin.preedit.isEmpty { textDocumentProxy.insertText(" ") }
+            else { _ = commitPinyin() }
             return
+        case .enter:
+            guard !pinyin.preedit.isEmpty else { textDocumentProxy.insertText("\n"); return }
+            commit = pinyin.confirmSpelling()
         case .literal(let text):
             if commitPinyin() { textDocumentProxy.insertText(text); pinyinCommit = nil }
             return
