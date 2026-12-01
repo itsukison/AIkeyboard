@@ -38,15 +38,32 @@ Apple Messages on iOS 18.6 and 26.5 also committed 见面 for `jianmain` and ope
 
 Apple’s Simplified Pinyin QWERTY keyboard and the extension were tested on the same iPhone 14 running iOS 27.2.1 (24B156). Apple’s existing keyboard settings and learned history were preserved. The bundled dictionary has fixed weights. The device reference replaces the earlier simulator expectation that `jianmain` should autocorrect to 见面.
 
-| Input | First three candidates on Apple’s keyboard | Space or Rewrite target |
-| --- | --- | --- |
-| `womenmingtianjianmian` | 我们明天见面、我们明天见面再说、我们明天 | 我们明天见面 |
-| `womem` | 我们、我们的、我门 | 我们 |
-| `jianmain` | 捡main、见、件 | 捡main |
-| `nishi` | 不是、你是、你试 | 不是 |
-| `mingtin` | 铭庭、名印、明引 | 铭庭 |
+The signed development build installed on the phone was 1.0.21 (24), from feature commit `e5818f8`. The version override was local to the device build.
 
-The standalone Rime regression checks all 15 positions. On the phone, both keyboards accepted each highlighted conversion with one Space after the same letter taps. Apple occasionally used 我闷 in the third position for `womem`. The five comparisons describe this phone and its input history. Other phrases and personalized suggestions can rank differently. The local dictionary supplement and spelling rules are in [Tools](Tools).
+| Input | Extension and first Apple reading | Apple on the repeat run | Space commit on both |
+| --- | --- | --- | --- |
+| `womenmingtianjianmian` | 我们明天见面、我们明天见面再说、我们明天 | 我们明天见面、我们明天、我们 | 我们明天见面 |
+| `womem` | 我们、我们的、我门 | 我们、我们的、我闷 | 我们 |
+| `jianmain` | 捡main、见、件 | 捡main、见、件 | 捡main |
+| `nishi` | 不是、你是、你试 | 不是、你是、你试 | 不是 |
+| `mingtin` | 铭庭、名印、明引 | 铭庭、茗饮、铭印 | 铭庭 |
+
+The installed extension matched all 15 positions from the first Apple reading and 10 of 15 on the repeat. All five highlighted choices matched on both runs, with one Space after the letters. The standalone regression preserves the first reading. The observed variation limits what fixed dictionary weights can reproduce. [Dictionary supplement and spelling rules](Tools)
+
+With Full Access disabled and airplane mode enabled, a freshly launched host reported no available network path. The extension and Apple each committed 我们明天见面, 捡main and 我们 from `womenmingtianjianmian`, `jianmain` and `womem`. Full Access and airplane mode were restored to their original settings after the run.
+
+### Key-to-candidate latency
+
+After typing `n`, XCTest tapped `i` with one finger, 24 times on each keyboard. All 48 trials produced `ni`. Samples were staggered across trials. Across those samples, the last frame showing the old candidates and the first frame showing the updated candidates were:
+
+| Keyboard | Latest old row after touch-down | Earliest updated row after touch-down |
+| --- | ---: | ---: |
+| Extension | 105 ms | 125 ms |
+| Apple Simplified Pinyin | 122 ms | 140 ms |
+
+These are pooled screen observations for one warmed-up spelling transition. A 60 Hz frame clock in the host timestamped each screenshot. The analysis compared pixels that differed between the settled `n` and `ni` rows and identified an update once at least 90% matched the final row. On 22 calibration taps, the median delay from dispatch to the UIKit touch timestamp was 15 ms (range 12–23 ms). The median contact lasted 67 ms. The 15 ms difference between the earliest updated samples is approximately one display frame, which limits the speed comparison.
+
+### Live Rewrite and memory
 
 With a signed-in development account, Full Access and Cloud AI enabled, a double tap on the prompt before Space sent one request containing exactly 我们明天捡main，行吗？. The returned card could replace the full draft. Dismissal preserved the converted draft, and editing the field while the result was open protected the new contents. Notes also returned a live result for 捡main. Messages returned a live result in an unsent recipientless draft during the earlier correction run.
 
