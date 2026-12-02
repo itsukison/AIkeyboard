@@ -14,7 +14,7 @@ jobs:
   test:
     name: xcodebuild test
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 50
 
     steps:
       - uses: actions/checkout@v4
@@ -60,24 +60,14 @@ jobs:
       - name: Test offline pinyin conversion
         run: swift test --package-path Packages/ChinesePinyin
 
-      - name: Run AI tests
+      - name: Run keyboard test suites
         run: |
           xcodebuild test \
             -project KeigoButton.xcodeproj \
             -scheme KeigoButton \
             -destination 'platform=iOS Simulator,name=iPhone 17' \
-            -only-testing:JapaneseKeyboardAITests \
-            -resultBundlePath build/ai-tests.xcresult \
-            CODE_SIGNING_ALLOWED=NO
-
-      - name: Run Core tests
-        run: |
-          xcodebuild test \
-            -project KeigoButton.xcodeproj \
-            -scheme KeigoButton \
-            -destination 'platform=iOS Simulator,name=iPhone 17' \
-            -only-testing:JapaneseKeyboardCoreTests \
-            -resultBundlePath build/core-tests.xcresult \
+            -parallel-testing-enabled NO \
+            -resultBundlePath build/keyboard-tests.xcresult \
             CODE_SIGNING_ALLOWED=NO
 
       - name: Build keyboard extension
