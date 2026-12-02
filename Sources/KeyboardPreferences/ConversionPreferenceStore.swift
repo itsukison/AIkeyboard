@@ -102,6 +102,13 @@ public enum ConversionPreferenceStore {
         recordSelection(scope: scope, input: input, candidate: input, defaults: defaults, now: now)
     }
 
+    public static func preferredJapaneseCandidate(for reading: String, defaults: UserDefaults? = KeyboardSettingsStore.sharedDefaults) -> String? {
+        let input = normalizedInputKey(reading)
+        return readEntries(defaults: defaults)
+            .filter { $0.scope == .japanese && $0.inputKey == input && $0.acceptedCount > 0 }
+            .max { ($0.acceptedCount, $0.lastUsedAt) < ($1.acceptedCount, $1.lastUsedAt) }?.displayText
+    }
+
     public static func rerank(
         scope: ConversionPreferenceScope,
         input: String,

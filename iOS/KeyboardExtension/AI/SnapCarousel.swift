@@ -40,32 +40,27 @@ struct SnapCarousel: UIViewRepresentable {
         // Skeletons never participate in selection — only render-time hit testing
         // gates the tap on real candidates. We rebuild the hosted root view each
         // update; SwiftUI diffs internally so this stays cheap for ~6 cards.
+        // SwiftUI can evaluate ForEach on its render queue. Build UIKit-backed
+        // tap surfaces on the main actor and let the row only read view values.
+        let cards = candidates.enumerated().map { index, candidate in
+            let isCentered = index == centered
+            let card = CandidateCard(text: candidate.replacement, isSelected: index == focusedIndex)
+                .overlay {
+                    CandidateCardTapSurface(label: "ai-card") {
+                        guard isCentered else { return }
+                        onTap()
+                    }
+                }
+                .allowsHitTesting(isCentered)
+            return (id: candidate.id, view: card)
+        }
+        let placeholders = (0..<(showSkeletons ? skeletonCount : 0)).map {
+            (id: $0, view: CandidateSkeletonCard())
+        }
         let content = AnyView(
             HStack(spacing: SnapCarouselView.cardSpacing) {
-                ForEach(Array(candidates.enumerated()), id: \.element.id) { index, candidate in
-                    let isCentered = index == centered
-                    CandidateCard(
-                        text: candidate.replacement,
-                        isSelected: index == focusedIndex
-                    )
-                    // Raw-touch surface rather than `.onTapGesture`: iOS 26 drops
-                    // SwiftUI taps on hosted cells like these cards, and this tap
-                    // is the only way to accept a rewrite. Same pattern (and same
-                    // reason) as `CandidateTapSurface` in the candidate bar; the
-                    // scroll pan cancelling the touch is what rejects a swipe.
-                    .overlay {
-                        CandidateCardTapSurface(label: "ai-card") {
-                            guard isCentered else { return }
-                            onTap()
-                        }
-                    }
-                    .allowsHitTesting(isCentered)
-                }
-                if showSkeletons {
-                    ForEach(0..<skeletonCount, id: \.self) { _ in
-                        CandidateSkeletonCard()
-                    }
-                }
+                ForEach(cards, id: \.id, content: \.view)
+                ForEach(placeholders, id: \.id, content: \.view)
             }
         )
 

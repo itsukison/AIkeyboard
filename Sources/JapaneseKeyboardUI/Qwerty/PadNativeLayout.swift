@@ -148,3 +148,87 @@ extension KeyboardLayout {
     private static let padHomeRowSecondaries = ["@", "#", "¥", "-", "*", "(", ")", "「", "」"]
     private static let padLowerRowSecondaries = ["^_^", "%", "~", "…", "/", ";", ":"]
 }
+
+extension KeyboardLayout {
+    /// The full-size JIS keyboard on the 13-inch iPad has its own number row.
+    /// Widths use the 1032-point portrait reference as a proportion of the row.
+    mutating func applyLargeRomajiPadLayout(type: Keyboard.KeyboardType, shifted: Bool) {
+        guard type == .alphabetic || type == .numeric || type == .symbolic,
+              let primary = firstItem(where: { if case .primary = $0 { return true }; return false })
+        else { return }
+        let alpha = type == .alphabetic
+        let shift = firstItem(where: { if case .shift = $0 { return true }; return false })?.action ?? .shift(.lowercased)
+        let mode: KeyboardAction = .keyboardType(alpha ? .numeric : .alphabetic)
+        let height = deviceConfiguration.rowHeight * (68.125 / 69)
+        let regular: CGFloat = 71
+        let insets = EdgeInsets(top: 7, leading: 3.5, bottom: 0, trailing: 3.5)
+
+        func key(_ action: KeyboardAction, _ width: CGFloat, hint: String? = nil, short: Bool = false) -> Item {
+            Item(action: action, secondaryAction: hint.map { .character($0) },
+                 size: .init(width: .percentage(width / 1032), height: short ? height * 0.77 : height),
+                 edgeInsets: insets)
+        }
+        func characters(_ values: [String], hints: [String]? = nil) -> [Item] {
+            values.enumerated().map { index, value in
+                let hint = hints?[index]
+                return key(.character(shifted && alpha ? (hint ?? value.uppercased()) : value), regular,
+                           hint: shifted ? nil : hint)
+            }
+        }
+        let topCharacters = alpha ? "1234567890-^¥" : "`1234567890<>"
+        let numbers = topCharacters.map { String($0) }
+        let symbols = ["!", "\"", "#", "$", "%", "&", "'", "(", ")", "", "=", "~", "|"]
+        var top = numbers.enumerated().map { index, value in
+            let hint = alpha && !symbols[index].isEmpty ? symbols[index] : nil
+            return key(.character(shifted && alpha ? (hint ?? value) : value), index == 0 ? 89.5 : regular,
+                       hint: shifted ? nil : hint, short: true)
+        }
+        top.append(key(.backspace, 90.5, short: true))
+
+        var upper = [key(.tab, regular)]
+        upper += alpha
+            ? characters(Array("qwertyuiop").map(String.init)) + characters(["@", "「"], hints: ["`", "『"])
+            : characters(Array("[]{}#%^*+=\\|").map(String.init))
+        var upperReturn = key(primary.action, 109)
+        upperReturn.alignment = .topTrailing
+        upper.append(upperReturn)
+        var home = [key(alpha ? .nextKeyboard : .none, 89.5)]
+        home += alpha
+            ? characters(Array("asdfghjkl").map(String.init)) + characters([";", ":", "」"], hints: ["+", "*", "』"])
+            : characters(["-", "/", ":", ";", "(", ")", "¥", "&", "@", "_", "$", "~"])
+        home.append(key(primary.action, 90.5))
+        var lower = [key(alpha ? shift : .none, 125.5)]
+        lower += alpha
+            ? characters(Array("zxcvbnm").map(String.init)) + characters(["、", "。", "・"], hints: ["<", ">", "?"]) + characters(["＿"])
+            : characters(["・", "…", "。", "、", "？", "！", "'", "\"", "「", "」", "^_^"])
+        lower.append(key(alpha ? shift : .none, 125.5))
+        let bottom = [key(.nextKeyboard, 100.5), key(mode, 100.5), key(.none, 101), key(.space, 426.5),
+                      key(mode, 152), key(.dismissKeyboard, 151.5)]
+        var rows = [top, upper, home, lower, bottom]
+        // The JIS number, letter, and home rows each distribute one half-point to the trailing cap.
+        for (row, column) in [(0, 8), (1, 10), (2, 8)] {
+            let last = rows[row].count - 1
+            if case let .percentage(trailing) = rows[row][last].size.width {
+                rows[row][column].size.width = .percentage((regular - 0.5) / 1032)
+                rows[row][last].size.width = .percentage(trailing + 0.5 / 1032)
+            }
+        }
+        for row in rows.indices {
+            for column in rows[row].indices {
+                var alignment = Alignment.center
+                switch rows[row][column].action {
+                case .primary where row == 1: alignment = .topTrailing
+                case .primary, .backspace, .dismissKeyboard: alignment = .bottomTrailing
+                case .tab, .nextKeyboard, .keyboardType, .shift:
+                    alignment = column < 3 ? .bottomLeading : .bottomTrailing
+                default: break
+                }
+                rows[row][column].alignment = alignment
+            }
+        }
+        inputToolbarInputSet = nil
+        idealItemInsets = insets
+        deviceConfiguration.buttonInsets = insets
+        itemRows = rows
+    }
+}

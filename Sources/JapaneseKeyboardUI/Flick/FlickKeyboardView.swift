@@ -3,14 +3,7 @@ import KeyboardKit
 import KeyboardPreferences
 import SwiftUI
 
-/// The 10-key flick kana keyboard. Renders the candidate/AI toolbar on top,
-/// then a 4×5 grid of flick kana keys + utility keys (delete, space, return,
-/// and the 123/ABC/かな tab switches). Pure-SwiftUI — does not use
-/// KeyboardKit's layout engine, because the 10-key layout is fundamentally
-/// different from QWERTY.
-///
-/// The view reads the keyboard style from `KeyboardSettingsStore` to decide
-/// whether to show itself; the controller branches on the same setting.
+/// Japanese ten-key input with a candidate strip in portrait and a side panel in landscape.
 public struct FlickKeyboardView: View {
     public let inputManager: InputManager
     public let onSelectCandidate: (Candidate) -> Void
@@ -21,26 +14,52 @@ public struct FlickKeyboardView: View {
     public let onReturn: () -> Void
     public let onMoveCursorRight: () -> Void
     public let onUndo: () -> Void
+    public let needsInputModeSwitchKey: Bool
     public let onNextKeyboard: () -> Void
     public let onInsertText: (String) -> Void
     public let toolbarContent: AnyView?
     public let overlayContent: AnyView?
 
+    @StateObject private var touchRouter = FlickTouchRouter()
+    @State private var flickOnly: Bool
     @State private var page: Page = .kana
     @State private var uppercaseLetters = false
     // Injected (not @AppStorage): the host refreshes it on appearance because
     // iOS never notifies this process of the container app's App Group writes.
     @ObservedObject private var keySizeObserver: KeyboardKeySizeObserver
 
-    // Key/row height, tuned to match native.
-    private let rowHeight: CGFloat = 48
-    // Headroom above row 1 so the row-1 flick popup's (enlarged) top tile stays
-    // within the keyboard (iOS clips a keyboard extension at its top edge, so we
-    // can't let it overflow); the toolbar plus this margin gives it room.
-    private let topMargin: CGFloat = 11
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @State private var showingGuide = false
+
+    private var landscape: Bool { verticalSizeClass == .compact }
+    @State private var widePhone = false
+
+    private var rowHeight: CGFloat {
+        if landscape { return 33 }
+        if FlickKeyPalette.modern { return widePhone ? 49 : 47 }
+        return 46.25
+    }
+    private var rowGap: CGFloat { landscape ? 6.667 : 7 }
+    private var columnGap: CGFloat { FlickKeyPalette.modern ? 6.333 : 6 }
 
     private enum Page {
-        case kana, number, abc
+        case kana, abc, number
+
+        var label: String {
+            switch self {
+            case .kana: "あいう"
+            case .abc: "ABC"
+            case .number: "☆123"
+            }
+        }
+
+        var next: Self {
+            switch self {
+            case .kana: .abc
+            case .abc: .number
+            case .number: .kana
+            }
+        }
     }
 
     private var keyCapInset: CGFloat {
@@ -58,12 +77,14 @@ public struct FlickKeyboardView: View {
         onReturn: @escaping () -> Void = {},
         onMoveCursorRight: @escaping () -> Void = {},
         onUndo: @escaping () -> Void = {},
+        needsInputModeSwitchKey: Bool = false,
         onNextKeyboard: @escaping () -> Void = {},
         onInsertText: @escaping (String) -> Void = { _ in },
         toolbarContent: AnyView? = nil,
         overlayContent: AnyView? = nil
     ) {
         self.inputManager = inputManager
+        self._flickOnly = State(initialValue: inputManager.flickOnly)
         self.keySizeObserver = keySizeObserver
         self.onSelectCandidate = onSelectCandidate
         self.onSelectPrediction = onSelectPrediction
@@ -73,6 +94,7 @@ public struct FlickKeyboardView: View {
         self.onReturn = onReturn
         self.onMoveCursorRight = onMoveCursorRight
         self.onUndo = onUndo
+        self.needsInputModeSwitchKey = needsInputModeSwitchKey
         self.onNextKeyboard = onNextKeyboard
         self.onInsertText = onInsertText
         self.toolbarContent = toolbarContent
@@ -82,7 +104,7 @@ public struct FlickKeyboardView: View {
     public var body: some View {
         ZStack(alignment: .top) {
             VStack(spacing: 0) {
-                toolbar
+                if !landscape { toolbar }
                 keyGrid
             }
             // Same adaptive surface KeyboardKit paints for the QWERTY layout,
@@ -93,45 +115,30 @@ public struct FlickKeyboardView: View {
             }
         }
         .coordinateSpace(name: FlickPopupKey.space)
+        .onPreferenceChange(FlickPopupKey.self) { popup in
+            if case .guide = popup?.phase { showingGuide = true } else { showingGuide = false }
+        }
         .overlayPreferenceValue(FlickPopupKey.self) { popup in
             if let popup {
+                let tile = CGSize(width: popup.frame.width + columnGap, height: popup.frame.height + rowGap)
                 switch popup.phase {
-                case .hidden:
-                    EmptyView()
-                case .quick(let direction):
-                    if let direction {
-                        let center = FlickQuickPreviewMetrics.center(
-                            for: popup.frame,
-                            direction: direction
-                        )
-                        FlickQuickPreviewView(
-                            key: popup.key,
-                            direction: direction,
-                            capSize: popup.frame.size
-                        )
-                        .position(center)
-                        .allowsHitTesting(false)
-                    } else {
-                        // Touch-down, or the finger back on the center tile.
-                        FlickCenterPreviewView(key: popup.key, capSize: popup.frame.size)
-                            .position(x: popup.frame.midX, y: popup.frame.midY)
-                            .allowsHitTesting(false)
-                    }
                 case .guide(let direction):
-                    // The focused flick cross is slightly larger than the base
-                    // key, like native. topMargin keeps its top tile in bounds.
-                    let scale: CGFloat = 1.1
-                    FlickSuggestView(
-                        key: popup.key,
-                        selectedDirection: direction,
-                        tileWidth: popup.frame.width * scale,
-                        tileHeight: popup.frame.height * scale
-                    )
-                    .position(x: popup.frame.midX, y: popup.frame.midY)
-                    .allowsHitTesting(false)
+                    FlickSuggestView(key: popup.key, selectedDirection: direction,
+                                     tileWidth: tile.width, tileHeight: tile.height)
+                        .position(x: popup.frame.midX, y: popup.frame.midY)
+                        .allowsHitTesting(false)
+                case .quick(let direction?):
+                    FlickQuickPreviewView(key: popup.key, direction: direction, tile: tile)
+                        .position(FlickQuickPreviewMetrics.center(for: popup.frame, tile: tile, direction: direction))
+                        .allowsHitTesting(false)
+                default:
+                    EmptyView()
                 }
             }
         }
+        .onGeometryChange(for: Bool.self) { $0.size.width >= 414 } action: { widePhone = $0 }
+        .onReceive(inputManager.$flickOnly.removeDuplicates()) { flickOnly = $0 }
+        .environmentObject(touchRouter)
         .environment(\.flickKeyCapInset, keyCapInset)
     }
 
@@ -150,135 +157,107 @@ public struct FlickKeyboardView: View {
     }
 
     private var keyGrid: some View {
-        VStack(spacing: 6) {
-            switch page {
-            case .kana: kanaPage
-            case .abc: abcPage
-            case .number: numberPage
-            }
-        }
-        .padding(.horizontal, 4)
-        .padding(.top, topMargin)
-        .padding(.bottom, 4)
-    }
-
-    // MARK: - Pages (kana → ABC → 123 cycle via the row-3 left key)
-
-    @ViewBuilder private var kanaPage: some View {
-        HStack(spacing: 6) {
-            cursorKey; kanaKey(FlickKanaTable.a); kanaKey(FlickKanaTable.ka); kanaKey(FlickKanaTable.sa); deleteKey
-        }
-        .frame(height: rowHeight)
-        HStack(spacing: 6) {
-            undoKey; kanaKey(FlickKanaTable.ta); kanaKey(FlickKanaTable.na); kanaKey(FlickKanaTable.ha); spaceKey
-        }
-        .frame(height: rowHeight)
-        bottomRows(
-            row3Left: {
-                pageSwitchKey("ABC", to: .abc)
-                kanaKey(FlickKanaTable.ma); kanaKey(FlickKanaTable.ya); kanaKey(FlickKanaTable.ra)
-            },
-            row4Left: {
-                globeKey
-                DakutenKaomojiKey(inputManager: inputManager, onInsertText: onInsertText, onTriggerHaptic: onTriggerHaptic)
-                kanaKey(FlickKanaTable.wa); kanaKey(FlickKanaTable.kutoten)
-            }
-        )
-    }
-
-    @ViewBuilder private var abcPage: some View {
-        HStack(spacing: 6) {
-            cursorKey; directKey(FlickKanaTable.abcSymbols); directKey(FlickKanaTable.abcABC); directKey(FlickKanaTable.abcDEF); deleteKey
-        }
-        .frame(height: rowHeight)
-        HStack(spacing: 6) {
-            undoKey; directKey(FlickKanaTable.abcGHI); directKey(FlickKanaTable.abcJKL); directKey(FlickKanaTable.abcMNO); halfWidthSpaceKey
-        }
-        .frame(height: rowHeight)
-        bottomRows(
-            row3Left: {
-                pageSwitchKey("☆123", to: .number)
-                directKey(FlickKanaTable.abcPQRS); directKey(FlickKanaTable.abcTUV); directKey(FlickKanaTable.abcWXYZ)
-            },
-            row4Left: {
-                globeKey; caseKey
-                directKey(FlickKanaTable.abcQuotes); directKey(FlickKanaTable.abcPunct)
-            }
-        )
-    }
-
-    @ViewBuilder private var numberPage: some View {
-        HStack(spacing: 6) {
-            cursorKey; directKey(FlickKanaTable.num1); directKey(FlickKanaTable.num2); directKey(FlickKanaTable.num3); deleteKey
-        }
-        .frame(height: rowHeight)
-        HStack(spacing: 6) {
-            undoKey; directKey(FlickKanaTable.num4); directKey(FlickKanaTable.num5); directKey(FlickKanaTable.num6); halfWidthSpaceKey
-        }
-        .frame(height: rowHeight)
-        bottomRows(
-            row3Left: {
-                pageSwitchKey("あいう", to: .kana)
-                directKey(FlickKanaTable.num7); directKey(FlickKanaTable.num8); directKey(FlickKanaTable.num9)
-            },
-            row4Left: {
-                globeKey
-                directKey(FlickKanaTable.numParens); directKey(FlickKanaTable.num0); directKey(FlickKanaTable.numPunct)
-            }
-        )
-    }
-
-    // Rows 3–4: the left four columns hold the page's keys; the return key spans
-    // both rows in the right column, as on the native iOS keyboard.
-    private func bottomRows<R3: View, R4: View>(
-        @ViewBuilder row3Left: @escaping () -> R3,
-        @ViewBuilder row4Left: @escaping () -> R4
-    ) -> some View {
         GeometryReader { geo in
-            let keyWidth = (geo.size.width - 6 * 4) / 5
-            HStack(spacing: 6) {
-                VStack(spacing: 6) {
-                    HStack(spacing: 6) { row3Left() }
-                    HStack(spacing: 6) { row4Left() }
+            let width = landscape ? (geo.size.width - 7 * columnGap) / 9 : (geo.size.width - 4 * columnGap) / 5
+            let panelWidth = 4 * width + 2 * columnGap
+            HStack(spacing: columnGap) {
+                VStack(spacing: rowGap) { modeKeys }
+                    .frame(width: width)
+                if landscape { Color.clear.frame(width: panelWidth) }
+                VStack(spacing: rowGap) {
+                    ForEach(0..<4) { row in
+                        HStack(spacing: columnGap) { characterRow(row) }
+                            .frame(height: rowHeight)
+                            .environment(\.flickBottomTrim, row == 3 ? bottomTrim : 0)
+                    }
                 }
-                FlickUtilityKeyView(
-                    label: { ReturnKeyLabel(inputManager: inputManager) },
-                    action: onReturn,
-                    onTriggerHaptic: onTriggerHaptic
-                )
-                .frame(width: keyWidth)
+                VStack(spacing: rowGap) {
+                    utilityKey(AnyView(Image(systemName: "delete.left").font(.system(size: 22, weight: .light))
+                        .accessibilityLabel("削除")), action: onBackspace, autoRepeat: true)
+                        .frame(height: rowHeight)
+                    utilityKey(AnyView(FlickActionLabel(manager: inputManager, isReturn: false, converts: page == .kana)),
+                               action: page == .kana ? onSpace : { onInsertText(" ") })
+                        .frame(height: rowHeight)
+                    utilityKey(AnyView(FlickActionLabel(manager: inputManager, isReturn: true, converts: true)), action: onReturn)
+                        .environment(\.flickBottomTrim, bottomTrim)
+                }
+                .frame(width: width)
+            }
+            // Paint the gutters so the remote keyboard also receives contacts between caps.
+            .background(FlickKeyPalette.gutter)
+            .contentShape(Rectangle())
+            .overlay { FlickGridGesture(router: touchRouter).accessibilityHidden(true) }
+            .overlay(alignment: .leading) {
+                if landscape {
+                    VStack(spacing: 0) {
+                        toolbar.frame(height: (4 * rowHeight + 3 * rowGap) / 4)
+                        FlickPanelCandidates(manager: inputManager, onSelect: onSelectCandidate,
+                                            onPrediction: onSelectPrediction, onTriggerHaptic: onTriggerHaptic)
+                    }
+                    .frame(width: panelWidth)
+                    .background(FlickKeyPalette.kanaKey, in: RoundedRectangle(cornerRadius: 5))
+                    .clipShape(RoundedRectangle(cornerRadius: 5))
+                    .offset(x: width + columnGap)
+                }
             }
         }
-        .frame(height: rowHeight * 2 + 6)
+        .frame(height: rowHeight * 4 + rowGap * 3)
+        .environment(\.flickShowsGuide, showingGuide)
+        .onDisappear { touchRouter.cancelActive() }
+        .padding(.horizontal, landscape ? 3 : FlickKeyPalette.modern ? 7.667 : 3)
+        .padding(.top, landscape ? 5 : FlickKeyPalette.modern ? 9 : 5)
+        .padding(.bottom, landscape ? 2 : FlickKeyPalette.modern ? -bottomTrim : 4)
     }
 
-    // MARK: - Function keys (col 0 + col 4)
+    // The system globe strip begins slightly higher for an extension than for Apple Kana.
+    private var bottomTrim: CGFloat {
+        guard FlickKeyPalette.modern && !landscape else { return 0 }
+        return widePhone ? 2 : 3
+    }
 
-    private var cursorKey: some View {
-        utilityKey(AnyView(Image(systemName: "arrow.right").font(.system(size: 20))), action: onMoveCursorRight)
+    @ViewBuilder private var modeKeys: some View {
+        if flickOnly {
+            modeKey(.number).frame(height: rowHeight)
+            modeKey(.abc).frame(height: rowHeight)
+        } else {
+            utilityKey(AnyView(FlickCycleLabel(manager: inputManager, reverse: false, numberPage: page == .number)),
+                       action: onMoveCursorRight).frame(height: rowHeight)
+            utilityKey(AnyView(FlickCycleLabel(manager: inputManager, reverse: true, numberPage: page == .number)),
+                       action: onUndo).frame(height: rowHeight)
+        }
+        modeKey(flickOnly ? .kana : page.next)
+            .environment(\.flickBottomTrim, needsInputModeSwitchKey ? 0 : bottomTrim)
+        if needsInputModeSwitchKey {
+            utilityKey(AnyView(Image(systemName: "globe").accessibilityLabel("次のキーボード")), action: onNextKeyboard)
+                .environment(\.flickBottomTrim, bottomTrim)
+                .frame(height: rowHeight)
+        }
     }
-    private var undoKey: some View {
-        utilityKey(AnyView(Image(systemName: "arrow.counterclockwise").font(.system(size: 20))), action: onUndo)
+
+    private func modeKey(_ target: Page) -> some View {
+        FlickUtilityKeyView(label: { Text(verbatim: target.label) }, action: { page = target },
+                            onTriggerHaptic: onTriggerHaptic, selected: page == target)
     }
-    private var deleteKey: some View {
-        utilityKey(AnyView(Image(systemName: "delete.left").font(.system(size: 22))), action: onBackspace, autoRepeat: true)
-    }
-    private var spaceKey: some View {
-        utilityKey(AnyView(Text("空白").font(.system(size: 16))), action: onSpace)
-    }
-    /// ABC/number pages insert a half-width space (English/numbers don't want
-    /// the full-width 　 that the kana page's space produces).
-    private var halfWidthSpaceKey: some View {
-        utilityKey(AnyView(Text("空白").font(.system(size: 16))), action: { onInsertText(" ") })
-    }
-    private var globeKey: some View {
-        utilityKey(AnyView(Image(systemName: "globe").font(.system(size: 20))), action: onNextKeyboard)
-    }
-    private var caseKey: some View {
-        utilityKey(AnyView(Text("a/A").font(.system(size: 18))), action: { uppercaseLetters.toggle() })
-    }
-    private func pageSwitchKey(_ label: String, to target: Page) -> some View {
-        tabKey(label: label, action: { page = target })
+
+    @ViewBuilder private func characterRow(_ row: Int) -> some View {
+        switch (page, row) {
+        case (.kana, 0): kanaKey(FlickKanaTable.a); kanaKey(FlickKanaTable.ka); kanaKey(FlickKanaTable.sa)
+        case (.kana, 1): kanaKey(FlickKanaTable.ta); kanaKey(FlickKanaTable.na); kanaKey(FlickKanaTable.ha)
+        case (.kana, 2): kanaKey(FlickKanaTable.ma); kanaKey(FlickKanaTable.ya); kanaKey(FlickKanaTable.ra)
+        case (.kana, _):
+            DakutenKaomojiKey(inputManager: inputManager, onInsertText: onInsertText, onTriggerHaptic: onTriggerHaptic)
+            kanaKey(FlickKanaTable.wa); kanaKey(FlickKanaTable.kutoten)
+        case (.abc, 0): directKey(FlickKanaTable.abcSymbols); directKey(FlickKanaTable.abcABC); directKey(FlickKanaTable.abcDEF)
+        case (.abc, 1): directKey(FlickKanaTable.abcGHI); directKey(FlickKanaTable.abcJKL); directKey(FlickKanaTable.abcMNO)
+        case (.abc, 2): directKey(FlickKanaTable.abcPQRS); directKey(FlickKanaTable.abcTUV); directKey(FlickKanaTable.abcWXYZ)
+        case (.abc, _):
+            utilityKey(AnyView(Text("a/A").tracking(2)), action: { uppercaseLetters.toggle() })
+            directKey(FlickKanaTable.abcQuotes); directKey(FlickKanaTable.abcPunct)
+        case (.number, 0): directKey(FlickKanaTable.num1); directKey(FlickKanaTable.num2); directKey(FlickKanaTable.num3)
+        case (.number, 1): directKey(FlickKanaTable.num4); directKey(FlickKanaTable.num5); directKey(FlickKanaTable.num6)
+        case (.number, 2): directKey(FlickKanaTable.num7); directKey(FlickKanaTable.num8); directKey(FlickKanaTable.num9)
+        case (.number, _): directKey(FlickKanaTable.numParens); directKey(FlickKanaTable.num0); directKey(FlickKanaTable.numPunct)
+        }
     }
 
     /// A flick key on the ABC/number pages: inserts characters literally (no
@@ -286,7 +265,15 @@ public struct FlickKeyboardView: View {
     private func directKey(_ key: FlickKanaTable.FlickKey) -> some View {
         FlickKanaKeyView(
             key: key,
-            onSelect: { onInsertText(uppercaseLetters ? $0.uppercased() : $0) },
+            beginStroke: {
+                let preview = uppercaseLetters ? FlickKanaTable.FlickKey(
+                    center: key.center.uppercased(), left: key.left?.uppercased(), top: key.top?.uppercased(),
+                    right: key.right?.uppercased(), bottom: key.bottom?.uppercased()
+                ) : key
+                return FlickStroke(key: preview) { direction in
+                    onInsertText(direction.flatMap(preview.character(for:)) ?? preview.center)
+                }
+            },
             onTriggerHaptic: onTriggerHaptic
         )
     }
@@ -294,18 +281,17 @@ public struct FlickKeyboardView: View {
     private func kanaKey(_ key: FlickKanaTable.FlickKey) -> some View {
         FlickKanaKeyView(
             key: key,
-            live: FlickLiveInput(
-                begin: { inputManager.beginFlickInput(key) },
-                update: { inputManager.updateFlickInput(key, direction: $0) },
-                end: { inputManager.endFlickInput() },
-                cancel: { inputManager.cancelFlickInput() }
-            ),
+            settlesOnNextTouch: true,
+            beginStroke: {
+                let start = Date()
+                let center = inputManager.flickCenterPreview(for: key, at: start)
+                let preview = FlickKanaTable.FlickKey(center: center, left: key.left, top: key.top, right: key.right, bottom: key.bottom)
+                return FlickStroke(key: preview) { direction in
+                    inputManager.applyFlick(key, direction: direction, startedAt: start)
+                }
+            },
             onTriggerHaptic: onTriggerHaptic
         )
-    }
-
-    private func tabKey(label: String, action: @escaping () -> Void) -> some View {
-        utilityKey(AnyView(Text(label)), action: action)
     }
 
     private func utilityKey(_ label: AnyView, action: @escaping () -> Void, autoRepeat: Bool = false) -> some View {
@@ -318,17 +304,64 @@ public struct FlickKeyboardView: View {
     }
 }
 
-/// The return key's label tracks `isComposing` (確定 while composing, 改行
-/// otherwise). Scoped to its own observed view so the change re-renders the
-/// label without rebuilding the whole flick grid — mirrors the QWERTY keyboard's
-/// `PrimaryKeyLabel`.
-private struct ReturnKeyLabel: View {
-    @ObservedObject var inputManager: InputManager
+private struct FlickPanelCandidates: View {
+    @ObservedObject var manager: InputManager
+    let onSelect: (Candidate) -> Void
+    let onPrediction: (Candidate) -> Void
+    let onTriggerHaptic: () -> Void
 
     var body: some View {
-        Text(inputManager.isComposing ? "確定" : "改行")
-            .font(.system(size: 16, weight: .regular))
-            .foregroundStyle(.primary)
+        GeometryReader { geo in
+            let predictions = !manager.isComposing
+            let candidates = predictions ? manager.predictionSuggestions : manager.candidates
+            CandidateGrid(candidates: candidates,
+                          rowHeight: geo.size.height / 3,
+                          onSelect: predictions ? onPrediction : onSelect, onTriggerHaptic: onTriggerHaptic)
+                .background {
+                    if candidates.isEmpty {
+                        VStack(spacing: 0) {
+                            ForEach(0..<3) { _ in
+                                Divider()
+                                Spacer()
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+private struct FlickActionLabel: View {
+    @ObservedObject var manager: InputManager
+    let isReturn: Bool
+    let converts: Bool
+
+    var body: some View {
+        if FlickKeyPalette.modern && isReturn && !manager.isComposing {
+            Image(systemName: "return").font(.system(size: 22, weight: .light)).accessibilityLabel("改行")
+        } else {
+            Text(verbatim: manager.isComposing && converts ? (isReturn ? "確定" : "次候補") : (isReturn ? "改行" : "空白"))
+                .font(.system(size: 16)).tracking(1)
+        }
+    }
+}
+
+private struct FlickCycleLabel: View {
+    @ObservedObject var manager: InputManager
+    let reverse: Bool
+    let numberPage: Bool
+
+    var body: some View {
+        Group {
+            if reverse || numberPage {
+                Image(systemName: reverse ? "arrow.counterclockwise" : "arrow.clockwise")
+                    .font(.system(size: 19, weight: .light))
+            } else {
+                Image(systemName: "arrow.right").resizable().frame(width: 20, height: 8)
+            }
+        }
+        .opacity(manager.isComposing ? 1 : 0.35)
+        .accessibilityLabel(reverse ? "逆送り" : "送り")
     }
 }
 
@@ -348,19 +381,14 @@ private struct DakutenKaomojiKey: View {
         let composing = inputManager.isComposing
         FlickKanaKeyView(
             key: composing ? FlickKanaTable.kogaki : FlickKanaTable.kaomoji,
-            onSelect: { kana in
-                if composing {
-                    inputManager.appendKana(kana)
-                } else {
-                    onInsertText("^_^")
+            settlesOnNextTouch: true,
+            beginStroke: {
+                if inputManager.isComposing {
+                    return FlickStroke(key: FlickKanaTable.kogaki) { _ in
+                        inputManager.toggleLastKanaCharacterType()
+                    }
                 }
-            },
-            onCenterTap: {
-                if composing {
-                    inputManager.toggleLastKanaCharacterType()
-                } else {
-                    onInsertText("^_^")
-                }
+                return FlickStroke(key: FlickKanaTable.kaomoji) { _ in onInsertText("^_^") }
             },
             onTriggerHaptic: onTriggerHaptic
         )

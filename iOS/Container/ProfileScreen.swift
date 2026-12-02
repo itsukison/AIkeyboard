@@ -9,6 +9,8 @@ struct ProfileScreen: View {
     @ObservedObject private var stats = ConversionStats.shared
     @State private var showPersonalInfo = false
     @State private var showKeyboardSettings = false
+    @AppStorage(KeyboardSettingsStore.keyboardLanguageKey, store: KeyboardSettingsStore.sharedDefaults)
+    private var keyboardLanguage = KeyboardLanguage.japanese
     @State private var keyboardStyle: KeyboardPreferences.KeyboardStyle = KeyboardSettingsStore.readKeyboardStyle()
     @State private var promptCount: Int = UserPromptStore.readEntries().count
     @Binding var showAbout: Bool
@@ -34,7 +36,8 @@ struct ProfileScreen: View {
     }
 
     private var keyboardStyleDisplayName: String {
-        keyboardStyle == .japaneseFlick ? "フリック" : "ローマ字"
+        if keyboardLanguage == .simplifiedChinese { return "简体中文 · 拼音" }
+        return keyboardStyle == .japaneseFlick ? "フリック" : "ローマ字"
     }
 
     private var accountRows: [ProfileRowModel] {
@@ -630,7 +633,7 @@ private struct ProfileListRow: View {
             Spacer()
 
             if let toggle = model.toggle {
-                Toggle("", isOn: toggle)
+                Toggle(model.title, isOn: toggle)
                     .labelsHidden()
                     .tint(AppColor.purple)
             }
@@ -1258,7 +1261,13 @@ private struct KeyboardSettingsView: View {
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var overlay: AppOverlay
     @StateObject private var keyboardStatus = KeyboardStatusContext(bundleId: "com.core7.keigobutton.keyboard")
+    @AppStorage(KeyboardSettingsStore.keyboardLanguageKey, store: KeyboardSettingsStore.sharedDefaults)
+    private var inputLanguage = KeyboardLanguage.japanese
     @Binding var selection: KeyboardPreferences.KeyboardStyle
+    @AppStorage(KeyboardSettingsStore.romajiWordSwipeKey, store: KeyboardSettingsStore.sharedDefaults)
+    private var romajiWordSwipe = false
+    @AppStorage(KeyboardSettingsStore.flickOnlyKey, store: KeyboardSettingsStore.sharedDefaults)
+    private var flickOnly = false
     @AppStorage(KeyboardSettingsStore.keyClickSoundEnabledKey, store: KeyboardSettingsStore.sharedDefaults)
     private var keyClickSoundEnabled = true
     @AppStorage(KeyboardSettingsStore.hapticsEnabledKey, store: KeyboardSettingsStore.sharedDefaults)
@@ -1274,21 +1283,20 @@ private struct KeyboardSettingsView: View {
             VStack(alignment: .leading, spacing: 0) {
                 ProfileSectionTitle("入力方式")
 
-                HStack(spacing: BikeyMetrics.Spacing.m) {
-                    ForEach(InputStyleOption.selectable, id: \.self) { style in
-                        InputStyleSelectionCard(
-                            style: style,
-                            isSelected: selection == style,
-                            onTap: {
-                                selection = style
-                                KeyboardSettingsStore.writeKeyboardStyle(style)
-                            }
-                        )
+                KeyboardInputPicker(language: $inputLanguage, style: Binding(
+                    get: { selection },
+                    set: { style in
+                        selection = style
+                        KeyboardSettingsStore.writeKeyboardStyle(style)
                     }
-                }
+                ))
                 .padding(.top, BikeyMetrics.Spacing.s)
 
-                ProfileListCard(rows: [
+                ProfileListCard(rows: (inputLanguage == .simplifiedChinese ? [] : selection == .japaneseFlick ? [
+                    .init(icon: "hand.draw", title: "フリックのみ", toggle: $flickOnly)
+                ] : selection == .japaneseRomaji ? [
+                    .init(icon: "hand.draw", title: "スワイプで単語を入力", toggle: $romajiWordSwipe)
+                ] : []) + [
                     .init(
                         icon: "speaker.wave.2",
                         title: "キークリック音",

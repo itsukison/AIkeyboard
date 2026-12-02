@@ -48,8 +48,8 @@ them gets users killed by jetsam or rejected by App Review.
   system-keyboard look on the container.
 - **Japanese is the default; other languages are opt-in parallel modes.** The
   keyboard ships Japanese and every existing user stays on it. A user may
-  explicitly select a different keyboard language (English first; Simplified
-  Chinese planned) during onboarding or in settings. The rule that replaced the
+  select Simplified Chinese Pinyin during onboarding or in keyboard settings.
+  Its offline conversion engine lives in `Packages/ChinesePinyin/`. The rule that replaced the
   old "pure Japanese, no bilingual logic" constraint: **a non-Japanese mode must
   never alter the Japanese input path.** Each language is a separate branch
   reached only when `KeyboardLanguage` is set to it; when it is `.japanese`
@@ -250,35 +250,34 @@ inside the extension. Key facts:
 
 Critical edge cases (do not regress):
 
-- **Romaji letters insert on `.press`, not `.release`** (`JapaneseActionHandler`).
-  The native iOS keyboard inserts on touch-down — press and hold a letter there
-  and it appears before you lift. Acting on `.release` cost one finger-dwell per
-  keystroke (measured p50 67 ms on device). The matching `.release` still returns
-  `true` so KeyboardKit's own release-side insert never runs and nothing
-  double-fires. `.space` (its drag moves the cursor, which needs the hold),
-  `.primary`, `.shift` and non-romaji characters like `。、` stay on release.
-  Baseline numbers in `docs/development.md` § Input latency profiling.
-- **Flick kana keys are live** (`InputManager.beginFlickInput` /
-  `updateFlickInput` / `endFlickInput`). Native puts the character into the
-  composition on touch-down and swaps it as the finger moves between flick
-  directions, so the next key can be pressed without waiting for a release;
-  touch-down also advances the tap cycle (あ→い→う under the finger). Conversion
-  is deferred until the finger lifts, so one flick still costs one conversion.
-  The ABC/123 pages and the 小書き key stay commit-on-release: they insert into
-  the host document and mutate the previous kana respectively, and neither can
-  be provisional.
+- **Japanese Romaji previews letters on touch-down.** In paired iOS 26.5
+  simulator replays, the built-in keyboard settled a letter on lift or when
+  another finger landed. Two overlapping contacts on the same letter produced
+  two letters in either lift order. The extension tracks contact identity and
+  uses the destination key after a short slide. Stationary long holds select a
+  literal alternate. The user can enable local word swiping in Romaji settings.
+- **Romaji Return confirms the displayed reading**, including literal pending
+  `n`. The first Space highlights a learned choice when present. Typing the
+  next letter after Space commits the choice and starts a fresh marked range.
+- **Japanese flick keys preview in the popup.** On iOS 26.5 the host field
+  stays unchanged during a held flick. Apply kana to marked text on lift or when
+  the next key starts, using the older touch’s last direction. Later moves,
+  cancellation, or lift from that older touch must not affect the new stroke.
+  A pending touch canceled by the system inserts nothing. Only a settled stroke
+  triggers conversion. A center tap followed by a left flick on あ produces あい.
+- **フリックのみ** defaults off. Two quick center taps on あ produce い when off
+  and ああ when on. 小ﾞﾟ cycles the preceding kana even if the thumb slides
+  (つ→っ→づ→つ, う→ぅ→ゔ→う, は→ば→ぱ→は). It settles before the next kana.
 - **Flick direction thresholds are uniform** (`FlickDirectionResolver`, 18 pt in
   all four directions, plus a 10 pt hysteresis release radius). The per-direction
   values this replaced (left 24, top 44, right 64, bottom 24 pt) made 上 and 右
   unreachable at normal flick lengths — the flick silently fell back to the
-  centre character, and on the 小書き key to the dakuten toggle. Keep the
-  threshold small enough that the 45° cone, not the distance, is what rejects a
-  flick.
+  centre character. At typical flick lengths the 45° cone determines direction.
 - KeyboardKit's `tryChangeKeyboardCase` is overridden to no-op
   (`JapaneseActionHandler.swift`). Without this, every gesture re-uppercases
   the alphabetic layer and the romaji buffer breaks.
-- Backspace must consume on `.press`/`.repeatPress`, not `.release`, when
-  composing. The `.release` is swallowed to avoid double-firing.
+- On Japanese Romaji, a Backspace tap deletes on lift. Holding it repeats and
+  suppresses the final tap. Flick uses its own press/repeat path.
 - `viewWillAppear` re-applies `configureJapaneseKeyboardBehavior` after
   `super` runs, because `KeyboardContext.sync(with:)` resets shift state.
 

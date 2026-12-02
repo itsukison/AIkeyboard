@@ -23,10 +23,11 @@ final class WindowedFakeProxy: TextDocumentProxying {
     /// Length of an active selection starting at `cursor` (0 = no selection).
     private var selectionLength: Int
 
-    let maxWindow: Int
+    var maxWindow: Int
     let paragraphTruncation: Bool
     let adjustBehavior: AdjustBehavior
 
+    var deferAdjustment: ((Int) -> Void)?
     var adjustCalls = 0
     var deleteCalls = 0
     var insertCalls = 0
@@ -87,6 +88,11 @@ final class WindowedFakeProxy: TextDocumentProxying {
 
     func adjustTextPosition(byCharacterOffset offset: Int) {
         adjustCalls += 1
+        if let deferAdjustment { deferAdjustment(offset) }
+        else { applyAdjustment(offset) }
+    }
+
+    func applyAdjustment(_ offset: Int) {
         let effective: Int
         switch adjustBehavior {
         case .ignore:

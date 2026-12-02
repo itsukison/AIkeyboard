@@ -8,6 +8,8 @@ import UIKit
 struct KeyboardInputStylePage: View {
     let progress: Double
     let onBack: (() -> Void)?
+    @AppStorage(KeyboardSettingsStore.keyboardLanguageKey, store: KeyboardSettingsStore.sharedDefaults)
+    private var inputLanguage = KeyboardLanguage.japanese
     @Binding var selectedStyle: KeyboardPreferences.KeyboardStyle
     var onSkip: (() -> Void)? = nil
     let onContinue: () -> Void
@@ -26,20 +28,11 @@ struct KeyboardInputStylePage: View {
                 VStack(spacing: 24) {
                     OnboardingTitleBlock(
                         title: "入力方式を\n選びましょう",
-                        subtitle: "ふだん使っているキーボードに合わせて選べます。あとから設定でいつでも変更できます。"
+                        subtitle: "いつもの入力方式を選んでください。あとから設定で変更できます。"
                     )
                     .padding(.top, 24)
 
-                    HStack(spacing: 12) {
-                        ForEach(InputStyleOption.selectable, id: \.self) { style in
-                            InputStyleSelectionCard(
-                                style: style,
-                                isSelected: selectedStyle == style,
-                                onTap: { selectedStyle = style }
-                            )
-                        }
-                    }
-                    .padding(.top, 8)
+                    KeyboardInputPicker(language: $inputLanguage, style: $selectedStyle)
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 16)

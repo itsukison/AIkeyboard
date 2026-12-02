@@ -57,6 +57,9 @@ jobs:
             -project KeigoButton.xcodeproj \
             -scheme KeigoButton
 
+      - name: Test offline pinyin conversion
+        run: swift test --package-path Packages/ChinesePinyin
+
       - name: Run AI tests
         run: |
           xcodebuild test \

@@ -36,10 +36,13 @@ public enum KeyboardKeySizePreset: String, Codable, Sendable, CaseIterable {
 public enum KeyboardLanguage: String, Codable, Sendable, CaseIterable {
     case japanese
     case english
+    case simplifiedChinese
 }
 
 public enum KeyboardSettingsStore {
     public static let appGroupIdentifier = AppGroup.identifier
+    public static let romajiWordSwipeKey = "romajiWordSwipe"
+    public static let flickOnlyKey = "flickOnly"
     public static let keyboardStyleKey = "keyboardStyle"
     public static let keyboardKeySizePresetKey = "keyboardKeySizePreset"
     public static let keyboardLanguageKey = "keyboardLanguage"
@@ -74,6 +77,10 @@ public enum KeyboardSettingsStore {
 
     public static var sharedDefaults: UserDefaults? {
         UserDefaults(suiteName: appGroupIdentifier)
+    }
+
+    public static func readFlickOnly(defaults: UserDefaults? = sharedDefaults) -> Bool {
+        defaults?.bool(forKey: flickOnlyKey) ?? false
     }
 
     public static func readKeyboardStyle(defaults: UserDefaults? = sharedDefaults) -> KeyboardStyle {

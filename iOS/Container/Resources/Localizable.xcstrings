@@ -1,6 +1,38 @@
 {
   "sourceLanguage" : "ja",
   "strings" : {
+    "いつもの入力方式を選んでください。あとから設定で変更できます。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose how you usually type. You can change this later in Settings."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择你习惯的输入方式。之后可随时在设置中更改。"
+          }
+        }
+      }
+    },
+    "ピンイン": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pinyin"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拼音"
+          }
+        }
+      }
+    },
     "キーボードは追加できました。AI機能を使うには「フルアクセスを許可」をオンにして、確認画面で「許可」をタップしてください。": {
       "extractionState": "manual",
       "localizations": {
@@ -2223,6 +2255,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Flick"
+          }
+        }
+      }
+    },
+    "スワイプで単語を入力" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Swipe to Type Words" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "滑行输入单词" } }
+      }
+    },
+    "フリックのみ" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flick Only"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅滑动输入"
           }
         }
       }

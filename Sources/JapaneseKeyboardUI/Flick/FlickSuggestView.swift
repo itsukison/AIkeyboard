@@ -14,8 +14,8 @@ enum FlickPopupPhase: Equatable {
 struct FlickSuggestView: View {
     let key: FlickKanaTable.FlickKey
     let selectedDirection: FlickKanaTable.FlickDirection?
-    var tileWidth: CGFloat = 52
-    var tileHeight: CGFloat = 48
+    let tileWidth: CGFloat
+    let tileHeight: CGFloat
 
     private enum Role { case center, top, bottom, left, right }
     private enum Corner { case topLeading, topTrailing, bottomLeading, bottomTrailing }
@@ -37,15 +37,17 @@ struct FlickSuggestView: View {
             }
             tile(key.center, role: .center, isOn: selectedDirection == nil)
         }
-        .shadow(color: .black.opacity(0.2), radius: 6, y: 2)
+        .compositingGroup()
+        .shadow(color: .black.opacity(FlickKeyPalette.modern ? 0 : 0.25), radius: 2, y: 1)
     }
 
     private func tile(_ text: String, role: Role, isOn: Bool) -> some View {
         Text(text)
-            .font(.system(size: 24, weight: .regular))
+            .font(.system(size: 26, weight: .regular))
             .lineLimit(1)
             .minimumScaleFactor(0.5)
             .foregroundStyle(isOn ? Color.white : Color.primary)
+            .offset(y: -1)
             .frame(width: tileWidth, height: tileHeight)
             .background(
                 // Only the cross's outer corners are rounded; the edges where
@@ -57,7 +59,7 @@ struct FlickSuggestView: View {
                     topTrailingRadius: radius(role, .topTrailing),
                     style: .continuous
                 )
-                .fill(isOn ? Color(uiColor: .systemBlue) : FlickKeyPalette.kanaKey)
+                .fill(isOn ? FlickKeyPalette.selection : FlickKeyPalette.guide)
             )
     }
 
@@ -85,212 +87,84 @@ struct FlickSuggestView: View {
 }
 
 struct FlickQuickPreviewMetrics {
-    static let bodyRatio: CGFloat = 1.12
-    static let pointerRatio: CGFloat = 0.36
-    static let crossAxisRatio: CGFloat = 1.42
-    static let offsetRatio: CGFloat = 0.97
-    static let cornerRatio: CGFloat = 0.20
-
-    static func size(
-        for capSize: CGSize,
-        direction: FlickKanaTable.FlickDirection
-    ) -> CGSize {
+    static func body(for tile: CGSize, direction: FlickKanaTable.FlickDirection) -> CGSize {
+        if FlickKeyPalette.modern {
+            switch direction {
+            case .left, .right: return tile
+            case .top, .bottom: return CGSize(width: tile.width, height: tile.height + 2)
+            }
+        }
         switch direction {
-        case .left, .right:
-            return CGSize(
-                width: capSize.width * (bodyRatio + pointerRatio),
-                height: capSize.height * crossAxisRatio
-            )
-        case .top, .bottom:
-            return CGSize(
-                width: capSize.width * crossAxisRatio,
-                height: capSize.height * (bodyRatio + pointerRatio)
-            )
+        case .left, .right: return CGSize(width: tile.width, height: tile.height * 1.25)
+        case .top, .bottom: return CGSize(width: tile.width * 1.25, height: tile.height)
         }
     }
 
-    static func center(
-        for capFrame: CGRect,
-        direction: FlickKanaTable.FlickDirection
-    ) -> CGPoint {
+    static func center(for frame: CGRect, tile: CGSize, direction: FlickKanaTable.FlickDirection) -> CGPoint {
+        let distance = tip(for: tile, direction: direction) / 2
         switch direction {
-        case .left:
-            return CGPoint(
-                x: capFrame.midX - capFrame.width * offsetRatio,
-                y: capFrame.midY
-            )
-        case .top:
-            return CGPoint(
-                x: capFrame.midX,
-                y: capFrame.midY - capFrame.height * offsetRatio
-            )
-        case .right:
-            return CGPoint(
-                x: capFrame.midX + capFrame.width * offsetRatio,
-                y: capFrame.midY
-            )
-        case .bottom:
-            return CGPoint(
-                x: capFrame.midX,
-                y: capFrame.midY + capFrame.height * offsetRatio
-            )
+        case .left: return CGPoint(x: frame.midX - tile.width + distance, y: frame.midY)
+        case .right: return CGPoint(x: frame.midX + tile.width - distance, y: frame.midY)
+        case .top: return CGPoint(x: frame.midX, y: frame.midY - tile.height)
+        case .bottom: return CGPoint(x: frame.midX, y: frame.midY + tile.height)
         }
     }
 
-    static func cornerRadius(for capSize: CGSize) -> CGFloat {
-        min(capSize.width, capSize.height) * cornerRatio
+    static func tip(for tile: CGSize, direction: FlickKanaTable.FlickDirection) -> CGFloat {
+        guard FlickKeyPalette.modern else { return tile.height * 0.4 }
+        switch direction {
+        case .left, .right: return min(17, tile.height / 3)
+        case .top, .bottom: return min(20, tile.width / 4)
+        }
     }
 }
 
 struct FlickQuickPreviewView: View {
     let key: FlickKanaTable.FlickKey
     let direction: FlickKanaTable.FlickDirection
-    let capSize: CGSize
+    let tile: CGSize
 
     var body: some View {
-        let size = FlickQuickPreviewMetrics.size(for: capSize, direction: direction)
-        let cornerRadius = FlickQuickPreviewMetrics.cornerRadius(for: capSize)
+        let size = FlickQuickPreviewMetrics.body(for: tile, direction: direction)
+        let tip = FlickQuickPreviewMetrics.tip(for: tile, direction: direction)
+        let horizontal = direction == .left || direction == .right
         ZStack {
-            FlickQuickPreviewShape(direction: direction, cornerRadius: cornerRadius)
+            FlickQuickPreviewShape(direction: direction, tip: tip)
                 .fill(FlickKeyPalette.kanaKey)
-                .shadow(color: .black.opacity(0.24), radius: 5, y: 2)
-            Text(key.character(for: direction) ?? key.center)
-                .font(.system(size: min(capSize.width, capSize.height) * 0.66, weight: .regular))
-                .foregroundStyle(.primary)
+                .shadow(color: .black.opacity(FlickKeyPalette.modern ? 0 : 0.3), radius: 2, y: 1)
+            Text(verbatim: key.character(for: direction) ?? key.center)
+                .font(.system(size: 30))
+                .offset(x: direction == .left ? -tip / 2 : direction == .right ? tip / 2 : 0,
+                        y: (direction == .top ? -tip / 2 : direction == .bottom ? tip / 2 : 0) - 1)
         }
-        .frame(width: size.width, height: size.height)
+        .frame(width: size.width + (horizontal ? tip : 0), height: size.height + (horizontal ? 0 : tip))
     }
 }
 
-/// The enlarged key cap shown the instant a finger lands, before any direction
-/// is picked. Native replaces the key cap with this on touch-down; the pointed
-/// `FlickQuickPreviewView` takes over as soon as a direction is.
-struct FlickCenterPreviewView: View {
-    let key: FlickKanaTable.FlickKey
-    let capSize: CGSize
-
-    var body: some View {
-        let scale = FlickQuickPreviewMetrics.bodyRatio
-        ZStack {
-            RoundedRectangle(
-                cornerRadius: FlickQuickPreviewMetrics.cornerRadius(for: capSize),
-                style: .continuous
-            )
-            .fill(FlickKeyPalette.kanaKey)
-            .shadow(color: .black.opacity(0.24), radius: 5, y: 2)
-            Text(key.face)
-                .font(.system(
-                    size: min(capSize.width, capSize.height) * (key.face.count > 1 ? 0.4 : 0.66),
-                    weight: .regular
-                ))
-                .lineLimit(1)
-                .minimumScaleFactor(0.5)
-                .foregroundStyle(.primary)
-        }
-        .frame(width: capSize.width * scale, height: capSize.height * scale)
-    }
-}
-
-struct FlickQuickPreviewShape: Shape {
+private struct FlickQuickPreviewShape: Shape {
     let direction: FlickKanaTable.FlickDirection
-    let cornerRadius: CGFloat
+    let tip: CGFloat
 
     func path(in rect: CGRect) -> Path {
+        // Draw once with the point facing right, then orient the finished bubble.
+        let horizontal = direction == .left || direction == .right
+        let w = horizontal ? rect.width : rect.height
+        let h = horizontal ? rect.height : rect.width
+        let vertices = [CGPoint(x: 0, y: 0), CGPoint(x: w - tip, y: 0),
+                        CGPoint(x: w, y: h / 2), CGPoint(x: w - tip, y: h), CGPoint(x: 0, y: h)]
+        var path = Path()
+        path.move(to: CGPoint(x: 0, y: h / 2))
+        for index in vertices.indices {
+            path.addArc(tangent1End: vertices[index], tangent2End: vertices[(index + 1) % vertices.count],
+                        radius: index == 2 ? 4 : 8)
+        }
+        path.closeSubpath()
         switch direction {
-        case .left:
-            horizontalPath(in: rect, pointsRight: true)
-        case .right:
-            horizontalPath(in: rect, pointsRight: false)
-        case .top:
-            verticalPath(in: rect, pointsDown: true)
-        case .bottom:
-            verticalPath(in: rect, pointsDown: false)
+        case .left: return path
+        case .right: return path.applying(CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: w, ty: 0))
+        case .top: return path.applying(CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: h, ty: 0))
+        case .bottom: return path.applying(CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: w))
         }
-    }
-
-    private func horizontalPath(in rect: CGRect, pointsRight: Bool) -> Path {
-        let pointerFraction = FlickQuickPreviewMetrics.pointerRatio
-            / (FlickQuickPreviewMetrics.bodyRatio + FlickQuickPreviewMetrics.pointerRatio)
-        let pointerWidth = rect.width * pointerFraction
-        let radius = min(cornerRadius, rect.height / 2)
-        var path = Path()
-
-        if pointsRight {
-            let bodyEdge = rect.maxX - pointerWidth
-            path.move(to: CGPoint(x: rect.minX + radius, y: rect.minY))
-            path.addLine(to: CGPoint(x: bodyEdge, y: rect.minY))
-            path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
-            path.addLine(to: CGPoint(x: bodyEdge, y: rect.maxY))
-            path.addLine(to: CGPoint(x: rect.minX + radius, y: rect.maxY))
-            path.addQuadCurve(
-                to: CGPoint(x: rect.minX, y: rect.maxY - radius),
-                control: CGPoint(x: rect.minX, y: rect.maxY)
-            )
-            path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + radius))
-            path.addQuadCurve(
-                to: CGPoint(x: rect.minX + radius, y: rect.minY),
-                control: CGPoint(x: rect.minX, y: rect.minY)
-            )
-        } else {
-            let bodyEdge = rect.minX + pointerWidth
-            path.move(to: CGPoint(x: bodyEdge, y: rect.minY))
-            path.addLine(to: CGPoint(x: rect.maxX - radius, y: rect.minY))
-            path.addQuadCurve(
-                to: CGPoint(x: rect.maxX, y: rect.minY + radius),
-                control: CGPoint(x: rect.maxX, y: rect.minY)
-            )
-            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - radius))
-            path.addQuadCurve(
-                to: CGPoint(x: rect.maxX - radius, y: rect.maxY),
-                control: CGPoint(x: rect.maxX, y: rect.maxY)
-            )
-            path.addLine(to: CGPoint(x: bodyEdge, y: rect.maxY))
-            path.addLine(to: CGPoint(x: rect.minX, y: rect.midY))
-        }
-        path.closeSubpath()
-        return path
-    }
-
-    private func verticalPath(in rect: CGRect, pointsDown: Bool) -> Path {
-        let pointerFraction = FlickQuickPreviewMetrics.pointerRatio
-            / (FlickQuickPreviewMetrics.bodyRatio + FlickQuickPreviewMetrics.pointerRatio)
-        let pointerHeight = rect.height * pointerFraction
-        let radius = min(cornerRadius, rect.width / 2)
-        var path = Path()
-
-        if pointsDown {
-            let bodyEdge = rect.maxY - pointerHeight
-            path.move(to: CGPoint(x: rect.minX, y: rect.minY + radius))
-            path.addQuadCurve(
-                to: CGPoint(x: rect.minX + radius, y: rect.minY),
-                control: CGPoint(x: rect.minX, y: rect.minY)
-            )
-            path.addLine(to: CGPoint(x: rect.maxX - radius, y: rect.minY))
-            path.addQuadCurve(
-                to: CGPoint(x: rect.maxX, y: rect.minY + radius),
-                control: CGPoint(x: rect.maxX, y: rect.minY)
-            )
-            path.addLine(to: CGPoint(x: rect.maxX, y: bodyEdge))
-            path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
-            path.addLine(to: CGPoint(x: rect.minX, y: bodyEdge))
-        } else {
-            let bodyEdge = rect.minY + pointerHeight
-            path.move(to: CGPoint(x: rect.midX, y: rect.minY))
-            path.addLine(to: CGPoint(x: rect.maxX, y: bodyEdge))
-            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - radius))
-            path.addQuadCurve(
-                to: CGPoint(x: rect.maxX - radius, y: rect.maxY),
-                control: CGPoint(x: rect.maxX, y: rect.maxY)
-            )
-            path.addLine(to: CGPoint(x: rect.minX + radius, y: rect.maxY))
-            path.addQuadCurve(
-                to: CGPoint(x: rect.minX, y: rect.maxY - radius),
-                control: CGPoint(x: rect.minX, y: rect.maxY)
-            )
-            path.addLine(to: CGPoint(x: rect.minX, y: bodyEdge))
-        }
-        path.closeSubpath()
-        return path
     }
 }
 

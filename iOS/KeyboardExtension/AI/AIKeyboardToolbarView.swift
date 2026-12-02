@@ -7,11 +7,17 @@ import UIKit
 
 struct AIKeyboardToolbarView: View {
     @Environment(\.openURL) private var openURL
-    @ObservedObject var inputManager: InputManager
+    let inputManager: InputManager
     @ObservedObject var aiController: AIKeyboardController
     let onSelectCandidate: (Candidate) -> Void
     let onSelectPrediction: (Candidate) -> Void
     let onTriggerHaptic: () -> Void
+
+    var pinyinCandidates: AnyView? = nil
+    var isFlick = false
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    private var hasSidePanel: Bool { isFlick && verticalSizeClass == .compact }
 
     var body: some View {
         Group {
@@ -73,6 +79,21 @@ struct AIKeyboardToolbarView: View {
         }
     }
 
+    @ViewBuilder
+    private var candidateStrip: some View {
+        if let pinyinCandidates { pinyinCandidates }
+        else {
+            CandidateBar(
+                inputManager: inputManager,
+                horizontalPadding: 0,
+                firstCandidateLeadingPadding: 7,
+                onTriggerHaptic: onTriggerHaptic,
+                onSelect: onSelectCandidate,
+                onSelectPrediction: onSelectPrediction
+            )
+        }
+    }
+
     private var recoveryAction: (String, AIRecoveryDestination) {
         switch aiController.readiness {
         case .fullAccessRequired: return (String(localized: "フルアクセスを許可"), .fullaccess)
@@ -94,24 +115,19 @@ struct AIKeyboardToolbarView: View {
 
             pillLink(label: recoveryAction.0, url: recoveryAction.1.url)
 
-            Spacer()
-                .frame(width: 8)
+            if !hasSidePanel {
+                Spacer()
+                    .frame(width: 8)
 
-            Divider()
-                .frame(height: KeyboardChromeMetrics.toolbarDividerHeight)
-                .opacity(0.35)
+                Divider()
+                    .frame(height: KeyboardChromeMetrics.toolbarDividerHeight)
+                    .opacity(0.35)
 
-            Spacer()
-                .frame(width: 8)
+                Spacer()
+                    .frame(width: 8)
 
-            CandidateBar(
-                inputManager: inputManager,
-                horizontalPadding: 0,
-                firstCandidateLeadingPadding: 7,
-                onTriggerHaptic: onTriggerHaptic,
-                onSelect: onSelectCandidate,
-                onSelectPrediction: onSelectPrediction
-            )
+                candidateStrip.frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .padding(.horizontal, 6)
     }
@@ -141,8 +157,8 @@ struct AIKeyboardToolbarView: View {
                     aiController.runMain()
                 }
                 .accessibilityLabel(aiController.mainPrompt?.title ?? "AI")
-                .opacity(aiController.canOpenAI() && aiController.mainPrompt != nil ? 1 : 0.35)
-                .disabled(!aiController.canOpenAI() || aiController.mainPrompt == nil)
+                .opacity(aiController.mainPrompt == nil ? 0.35 : 1)
+                .disabled(aiController.mainPrompt == nil)
                 .transition(.move(edge: .leading).combined(with: .opacity))
             }
 
@@ -159,7 +175,7 @@ struct AIKeyboardToolbarView: View {
                 .accessibilityLabel(isOverflow ? "閉じる" : "その他")
             }
 
-            if !isOverflow {
+            if !isOverflow && !hasSidePanel {
                 Spacer()
                     .frame(width: 8)
 
@@ -170,15 +186,8 @@ struct AIKeyboardToolbarView: View {
                 Spacer()
                     .frame(width: 8)
 
-                CandidateBar(
-                    inputManager: inputManager,
-                    horizontalPadding: 0,
-                    firstCandidateLeadingPadding: 7,
-                    onTriggerHaptic: onTriggerHaptic,
-                    onSelect: onSelectCandidate,
-                    onSelectPrediction: onSelectPrediction
-                )
-            } else {
+                candidateStrip.frame(maxWidth: .infinity, alignment: .leading)
+            } else if isOverflow {
                 Spacer()
                     .frame(width: 6)
                     .transition(.opacity)

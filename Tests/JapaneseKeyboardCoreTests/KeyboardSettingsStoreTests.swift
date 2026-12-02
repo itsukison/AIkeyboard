@@ -19,6 +19,12 @@ final class KeyboardSettingsStoreTests: XCTestCase {
         super.tearDown()
     }
 
+    func testFlickOnlyDefaultsOffAndReadsThePersistedChoice() {
+        XCTAssertFalse(KeyboardSettingsStore.readFlickOnly(defaults: defaults))
+        defaults.set(true, forKey: KeyboardSettingsStore.flickOnlyKey)
+        XCTAssertTrue(KeyboardSettingsStore.readFlickOnly(defaults: UserDefaults(suiteName: suiteName)))
+    }
+
     func testKeyboardKeySizeDefaultsToStandard() {
         XCTAssertEqual(
             KeyboardSettingsStore.readKeyboardKeySizePreset(defaults: defaults),

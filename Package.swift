@@ -69,6 +69,7 @@ let package = Package(
                 "KeyboardPreferences",
                 .product(name: "KeyboardKit", package: "KeyboardKit"),
             ],
+            resources: [.process("Resources")],
             swiftSettings: [
                 .interoperabilityMode(.Cxx),
             ]

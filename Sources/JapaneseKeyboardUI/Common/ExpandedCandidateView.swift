@@ -14,8 +14,6 @@ public struct ExpandedCandidateView: View {
     let onTriggerHaptic: () -> Void
 
     private static let controlRailWidth: CGFloat = 44
-    private static let font = UIFont.systemFont(ofSize: 18)
-    private static let cellHorizontalPadding: CGFloat = 14
 
     public init(
         inputManager: InputManager,
@@ -30,7 +28,8 @@ public struct ExpandedCandidateView: View {
     public var body: some View {
         if inputManager.isCandidateListExpanded, !inputManager.candidates.isEmpty {
             HStack(spacing: 0) {
-                grid
+                CandidateGrid(candidates: gridCandidates, rowHeight: KeyboardChromeMetrics.toolbarHeight,
+                              onSelect: onSelect, onTriggerHaptic: onTriggerHaptic)
                 controlRail
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -71,12 +70,22 @@ public struct ExpandedCandidateView: View {
             ? inputManager.candidates
             : inputManager.expandedCandidates
     }
+}
 
-    private var grid: some View {
+struct CandidateGrid: View {
+    let candidates: [Candidate]
+    let rowHeight: CGFloat
+    let onSelect: (Candidate) -> Void
+    let onTriggerHaptic: () -> Void
+
+    private static let font = UIFont.systemFont(ofSize: 18)
+    private static let cellHorizontalPadding: CGFloat = 14
+
+    var body: some View {
         GeometryReader { geo in
             ScrollView(.vertical, showsIndicators: true) {
                 LazyVStack(spacing: 0) {
-                    let rows = Self.packRows(gridCandidates, width: geo.size.width)
+                    let rows = Self.packRows(candidates, width: geo.size.width)
                     ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                         HStack(spacing: 0) {
                             ForEach(row) { candidate in
@@ -97,7 +106,7 @@ public struct ExpandedCandidateView: View {
             .lineLimit(1)
             .foregroundStyle(.primary)
             .padding(.horizontal, Self.cellHorizontalPadding)
-            .frame(height: KeyboardChromeMetrics.toolbarHeight)
+            .frame(height: rowHeight)
             .contentShape(Rectangle())
             // UIKit tap surface, not onTapGesture — same dropped-press failure
             // as the bar's SwiftUI Buttons (see CandidateTapSurface).

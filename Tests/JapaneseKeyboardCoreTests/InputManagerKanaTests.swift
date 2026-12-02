@@ -11,23 +11,8 @@ final class InputManagerKanaTests: XCTestCase {
         return im
     }
 
-    /// A center tap: press and release without moving. Flick input is live, so
-    /// every character goes in on touch-down and settles on touch-up.
     private func tap(_ im: InputManager, _ key: FlickKanaTable.FlickKey, now: Date) {
-        im.beginFlickInput(key, now: now)
-        im.endFlickInput()
-    }
-
-    /// A flick: press, move onto `direction`, release.
-    private func flick(
-        _ im: InputManager,
-        _ key: FlickKanaTable.FlickKey,
-        _ direction: FlickKanaTable.FlickDirection,
-        now: Date
-    ) {
-        im.beginFlickInput(key, now: now)
-        im.updateFlickInput(key, direction: direction)
-        im.endFlickInput()
+        im.applyFlick(key, direction: nil, startedAt: now)
     }
 
     func testAppendKanaBuildsComposition() {
@@ -111,114 +96,58 @@ final class InputManagerKanaTests: XCTestCase {
         XCTAssertEqual(im.displayKana, "ぢた")
     }
 
-    // MARK: - Live flick input
-
-    func testCharacterEntersTheCompositionOnTouchDown() {
-        let im = InputManager(buffer: KanaInputBuffer())
-        im.beginFlickInput(FlickKanaTable.a, now: Date(timeIntervalSince1970: 1_000))
-
-        // Still under the finger — but already composing and already visible.
-        XCTAssertTrue(im.isComposing)
-        XCTAssertEqual(im.displayKana, "あ")
-    }
-
-    func testMovingBetweenDirectionsReplacesInPlace() {
-        let im = InputManager(buffer: KanaInputBuffer())
-        let key = FlickKanaTable.a
-        im.beginFlickInput(key, now: Date(timeIntervalSince1970: 1_000))
-
-        im.updateFlickInput(key, direction: .left)
-        XCTAssertEqual(im.displayKana, "い")
-        im.updateFlickInput(key, direction: .right)
-        XCTAssertEqual(im.displayKana, "え")
-        // Back to the center tile restores the touch-down character.
-        im.updateFlickInput(key, direction: nil)
-        XCTAssertEqual(im.displayKana, "あ")
-
-        im.endFlickInput()
-        XCTAssertEqual(im.displayKana, "あ")
-    }
-
-    func testCentreTileRestoresTheTapCyclePositionNotTheKeyCentre() {
-        let im = InputManager(buffer: KanaInputBuffer())
-        let key = FlickKanaTable.a
-        let start = Date(timeIntervalSince1970: 1_000)
-        tap(im, key, now: start)
-
-        // Second press advances the cycle to い; sliding out to お and back
-        // must return to い, not to あ.
-        im.beginFlickInput(key, now: start.addingTimeInterval(0.2))
-        XCTAssertEqual(im.displayKana, "い")
-        im.updateFlickInput(key, direction: .bottom)
-        XCTAssertEqual(im.displayKana, "お")
-        im.updateFlickInput(key, direction: nil)
-        XCTAssertEqual(im.displayKana, "い")
-        im.endFlickInput()
-    }
-
-    func testFlickEndsTheTapCycleSoTheNextPressStartsANewKana() {
-        let im = InputManager(buffer: KanaInputBuffer())
-        let key = FlickKanaTable.a
-        let start = Date(timeIntervalSince1970: 1_000)
-
-        flick(im, key, .left, now: start)
-        XCTAssertEqual(im.displayKana, "い")
-        tap(im, key, now: start.addingTimeInterval(0.2))
-        XCTAssertEqual(im.displayKana, "いあ")
-    }
-
-    func testCancelledTouchTakesTheProvisionalCharacterBackOut() {
-        let im = InputManager(buffer: KanaInputBuffer())
-        let key = FlickKanaTable.ka
-        im.appendKana("あ")
-
-        im.beginFlickInput(key, now: Date(timeIntervalSince1970: 1_000))
-        im.updateFlickInput(key, direction: .top)
-        XCTAssertEqual(im.displayKana, "あく")
-
-        im.cancelFlickInput()
-        XCTAssertEqual(im.displayKana, "あ")
-    }
-
-    func testCancelledTapCycleAdvanceRestoresThePreviousKana() {
-        let im = InputManager(buffer: KanaInputBuffer())
-        let key = FlickKanaTable.a
-        let start = Date(timeIntervalSince1970: 1_000)
-        tap(im, key, now: start)
-
-        // This press consumed あ to show い; cancelling must not lose あ.
-        im.beginFlickInput(key, now: start.addingTimeInterval(0.2))
-        XCTAssertEqual(im.displayKana, "い")
-        im.cancelFlickInput()
-        XCTAssertEqual(im.displayKana, "あ")
-    }
-
-    func testConversionIsDeferredUntilTheFingerLifts() async {
+    func testPreviewLeavesMarkedTextAndConversionAlone() async {
         let im = makeManagerWithAdapter()
-        let key = FlickKanaTable.ka
-
-        im.beginFlickInput(key, now: Date(timeIntervalSince1970: 1_000))
-        im.updateFlickInput(key, direction: .left)
-        // Nothing scheduled while the finger is down, however many directions
-        // it passes through.
+        var notified: [String] = []
+        im.onMarkedTextDidChange = { notified.append($0) }
+        let time = Date()
+        XCTAssertEqual(im.flickCenterPreview(for: FlickKanaTable.ka, at: time), "か")
+        XCTAssertFalse(im.isComposing)
+        XCTAssertTrue(notified.isEmpty)
         XCTAssertNil(im.currentConversionTask())
 
-        im.endFlickInput()
+        im.applyFlick(FlickKanaTable.ka, direction: .left, startedAt: time)
+        XCTAssertEqual(notified, ["き"])
         await im.currentConversionTask()?.value
         XCTAssertFalse(im.candidates.isEmpty)
     }
 
-    func testMarkedTextUpdatesWhileTheFingerIsStillDown() {
+    func testTapThenDirectionalFlickAlwaysAppendsIncludingWhenItMatchesCyclePreview() {
         let im = InputManager(buffer: KanaInputBuffer())
-        let key = FlickKanaTable.a
-        var notified: [String] = []
-        im.onMarkedTextDidChange = { notified.append($0) }
+        let start = Date()
+        tap(im, FlickKanaTable.a, now: start)
+        let next = start.addingTimeInterval(0.12)
+        XCTAssertEqual(im.flickCenterPreview(for: FlickKanaTable.a, at: next), "い")
+        XCTAssertEqual(im.displayKana, "あ")
+        im.applyFlick(FlickKanaTable.a, direction: .left, startedAt: next)
+        XCTAssertEqual(im.displayKana, "あい")
+        tap(im, FlickKanaTable.a, now: next.addingTimeInterval(0.12))
+        XCTAssertEqual(im.displayKana, "あいあ")
+    }
 
-        im.beginFlickInput(key, now: Date(timeIntervalSince1970: 1_000))
-        im.updateFlickInput(key, direction: .left)
-        im.endFlickInput()
+    func testFlickOnlyKeepsTheCompositionAndClearsTapHistory() {
+        let im = InputManager(buffer: KanaInputBuffer())
+        let start = Date()
+        tap(im, FlickKanaTable.a, now: start)
+        im.flickOnly = true
+        tap(im, FlickKanaTable.a, now: start.addingTimeInterval(0.12))
+        im.applyFlick(FlickKanaTable.a, direction: .left, startedAt: start.addingTimeInterval(0.24))
+        im.toggleLastKanaCharacterType()
+        XCTAssertEqual(im.displayKana, "ああぃ")
+        im.flickOnly = false
+        tap(im, FlickKanaTable.a, now: start.addingTimeInterval(0.36))
+        XCTAssertEqual(im.displayKana, "ああぃあ")
+    }
 
-        XCTAssertEqual(notified, ["あ", "い"])
+    func testTwoPunctuationTapsInBothModes() {
+        for flickOnly in [false, true] {
+            let im = InputManager(buffer: KanaInputBuffer())
+            im.flickOnly = flickOnly
+            let start = Date()
+            tap(im, FlickKanaTable.kutoten, now: start)
+            tap(im, FlickKanaTable.kutoten, now: start.addingTimeInterval(0.12))
+            XCTAssertEqual(im.displayKana, flickOnly ? "、、" : "。")
+        }
     }
 
     func testTypingKyouProducesCandidates() async {
@@ -300,6 +229,8 @@ final class InputManagerKanaTests: XCTestCase {
         im.appendKana("つ")
         im.toggleLastKanaCharacterType()
         XCTAssertEqual(im.displayKana, "っ")
+        im.toggleLastKanaCharacterType()
+        XCTAssertEqual(im.displayKana, "づ")
         im.toggleLastKanaCharacterType()
         XCTAssertEqual(im.displayKana, "つ")
     }
