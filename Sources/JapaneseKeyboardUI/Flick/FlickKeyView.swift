@@ -6,69 +6,59 @@ private struct FlickKeyCapInsetEnvironmentKey: EnvironmentKey {
     static let defaultValue: CGFloat = 0
 }
 
+private struct FlickBottomTrimKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+private struct FlickGuideEnvironmentKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
+    var flickBottomTrim: CGFloat {
+        get { self[FlickBottomTrimKey.self] }
+        set { self[FlickBottomTrimKey.self] = newValue }
+    }
+
+    var flickShowsGuide: Bool {
+        get { self[FlickGuideEnvironmentKey.self] }
+        set { self[FlickGuideEnvironmentKey.self] = newValue }
+    }
+
     var flickKeyCapInset: CGFloat {
         get { self[FlickKeyCapInsetEnvironmentKey.self] }
         set { self[FlickKeyCapInsetEnvironmentKey.self] = newValue }
     }
 }
 
-/// Drives a key's characters straight into the composing buffer while the
-/// finger is still down, which is how the native kana keyboard behaves: the
-/// character appears on touch-down and swaps as the finger moves, so typing
-/// never waits for a release. Only the kana keys use it — the ABC/123 pages
-/// insert into the host document and the 小書き key's center tap mutates the
-/// previous kana, and neither can be provisional.
-struct FlickLiveInput {
-    let begin: () -> Void
-    let update: (FlickKanaTable.FlickDirection?) -> Void
-    let end: () -> Void
-    let cancel: () -> Void
+/// Capture the key's role and center preview after the preceding touch settles.
+struct FlickStroke {
+    let key: FlickKanaTable.FlickKey
+    let apply: (FlickKanaTable.FlickDirection?) -> Void
 }
 
-/// One flickable key in the 10-key kana layout. Renders the center label,
-/// handles the flick gesture, shows the enlarged cap on touch-down (swapping
-/// to the flicked character, or to the full guide after a hold), and delivers
-/// the character through `live` when set, otherwise on touch-up.
-///
-/// For the 小書き key, pass `onCenterTap` to handle the character-type
-/// toggle (center tap cycles the last kana through small/dakuten forms).
-/// When `onCenterTap` is non-nil and no flick direction is selected, the
-/// center tap calls it instead of `onSelect`.
 struct FlickKanaKeyView: View {
     let key: FlickKanaTable.FlickKey
-    let onSelect: (String) -> Void
-    let onCenterTap: (() -> Void)?
-    let live: FlickLiveInput?
+    var settlesOnNextTouch = false
+    let beginStroke: () -> FlickStroke
     let onTriggerHaptic: () -> Void
 
+    @State private var stroke: FlickStroke?
     @State private var interaction = FlickInteractionState()
     @State private var guideTimer: Timer?
+    @EnvironmentObject private var router: FlickTouchRouter
     @Environment(\.flickKeyCapInset) private var keyCapInset
 
-    private let guideDelay: TimeInterval = 0.30
+    @Environment(\.flickShowsGuide) private var showingGuide
 
-    init(
-        key: FlickKanaTable.FlickKey,
-        onSelect: @escaping (String) -> Void = { _ in },
-        onCenterTap: (() -> Void)? = nil,
-        live: FlickLiveInput? = nil,
-        onTriggerHaptic: @escaping () -> Void = {}
-    ) {
-        self.key = key
-        self.onSelect = onSelect
-        self.onCenterTap = onCenterTap
-        self.live = live
-        self.onTriggerHaptic = onTriggerHaptic
-    }
+    private let guideDelay: TimeInterval = 0.35
 
     var body: some View {
         ZStack {
-            keyBackground
+            FlickCap(pressed: interaction.isPressed)
                 .padding(keyCapInset)
-                .opacity(interaction.hidesBaseKey ? 0 : 1)
-            keyLabel
-                .opacity(interaction.hidesBaseKey ? 0 : 1)
+            FlickKeyFace(key: key, preview: interaction.isPressed ? stroke?.key.center : nil)
+                .opacity(hidesClassicLabel ? 0 : showingGuide ? 0.55 : 1)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Publish the pressed key + its frame so FlickKeyboardView can draw
@@ -78,9 +68,9 @@ struct FlickKanaKeyView: View {
             GeometryReader { geo in
                 Color.clear.preference(
                     key: FlickPopupKey.self,
-                    value: interaction.showsPopup
+                    value: interaction.showsPopup && hasAlternatives
                         ? FlickPopup(
-                            key: key,
+                            key: stroke?.key ?? key,
                             phase: interaction.phase,
                             frame: geo.frame(in: .named(FlickPopupKey.space)).insetBy(
                                 dx: keyCapInset,
@@ -93,51 +83,45 @@ struct FlickKanaKeyView: View {
         )
         .overlay {
             FlickGesture(
+                settlesOnNextTouch: settlesOnNextTouch,
                 onTouchDown: {
+                    stroke = beginStroke()
                     interaction.touchDown()
-                    scheduleGuide()
+                    if hasAlternatives { scheduleGuide() }
                     onTriggerHaptic()
-                    live?.begin()
                 },
-                onTouchMove: { dx, dy, _ in
+                onTouchMove: { dx, dy in
                     track(dx: dx, dy: dy)
                 },
-                onTouchUp: { dx, dy, _ in
+                onTouchUp: { dx, dy in
                     let direction = track(dx: dx, dy: dy)
-                    let didFlick = max(abs(dx), abs(dy)) >= FlickDirectionResolver.threshold
+                    let finished = stroke
                     resetInteraction()
-                    if let live {
-                        live.end()
-                    } else {
-                        commit(direction: direction, didFlick: didFlick)
-                    }
+                    finished?.apply(direction)
                 },
-                onTouchCancel: {
-                    resetInteraction()
-                    live?.cancel()
-                }
+                onTouchCancel: { resetInteraction() }
             )
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(key.face))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction {
+            router.settle()
+            onTriggerHaptic()
+            beginStroke().apply(nil)
         }
         .onDisappear {
             resetInteraction()
         }
     }
 
-    private var keyLabel: some View {
-        // Single glyphs (kana, digits) are large like native; multi-character
-        // faces (ABC, @#/&_, 小ﾞﾟ) are smaller so they don't look oversized.
-        Text(key.face)
-            .font(.system(size: key.face.count > 1 ? 17 : 22, weight: .regular))
-            .lineLimit(1)
-            .minimumScaleFactor(0.5)
-            .foregroundStyle(.primary)
+    private var hidesClassicLabel: Bool {
+        if case .quick(.some) = interaction.phase { return !FlickKeyPalette.modern }
+        return false
     }
 
-    private var keyBackground: some View {
-        RoundedRectangle(cornerRadius: 6)
-            .fill(interaction.isPressed ? FlickKeyPalette.kanaKeyPressed : FlickKeyPalette.kanaKey)
-            // Subtle bottom-only shadow, like the native key cap.
-            .shadow(color: .black.opacity(0.2), radius: 1, y: 1)
+    private var hasAlternatives: Bool {
+        key.left != nil || key.top != nil || key.right != nil || key.bottom != nil
     }
 
     private func scheduleGuide() {
@@ -159,49 +143,24 @@ struct FlickKanaKeyView: View {
 
     private func resetInteraction() {
         cancelGuide()
+        stroke = nil
         interaction.reset()
     }
 
-    /// Resolve the drag, update what the popup shows, and push the character
-    /// under the finger into the composition. Deduped on the resolved direction
-    /// so a stationary finger costs nothing per touch-move event.
     @discardableResult
     private func track(dx: CGFloat, dy: CGFloat) -> FlickKanaTable.FlickDirection? {
         let direction = FlickDirectionResolver.resolve(
             dx: dx,
             dy: dy,
             latched: interaction.direction,
-            key: key
+            key: stroke?.key ?? key
         )
         guard direction != interaction.direction else { return direction }
         interaction.move(to: direction)
         if direction != nil {
             cancelGuide()
         }
-        live?.update(direction)
         return direction
-    }
-
-    private func commit(direction: FlickKanaTable.FlickDirection?, didFlick: Bool) {
-        if let direction, let character = key.character(for: direction) {
-            onSelect(character)
-            return
-        }
-        if didFlick {
-            // Native commits the center character when a flick lands on a
-            // direction the key doesn't map. The 小書き key's center is a cap
-            // label whose tap mutates the previous kana, so a stray flick there
-            // must do nothing rather than fire the toggle.
-            if key.centerIsInsertable {
-                onSelect(key.center)
-            }
-            return
-        }
-        if let onCenterTap {
-            onCenterTap()
-        } else {
-            onSelect(key.center)
-        }
     }
 }
 
@@ -250,9 +209,12 @@ struct FlickUtilityKeyView: View {
     /// When true (the delete key), the action fires on touch-down and then
     /// repeats while held, like the native iOS keyboard. Other utility keys
     /// fire once on touch-up.
+    let selected: Bool
     let autoRepeat: Bool
 
+    @EnvironmentObject private var router: FlickTouchRouter
     @State private var isPressed = false
+    @Environment(\.flickShowsGuide) private var showingGuide
     @State private var repeatTimer: Timer?
     @Environment(\.flickKeyCapInset) private var keyCapInset
 
@@ -260,23 +222,24 @@ struct FlickUtilityKeyView: View {
         @ViewBuilder label: () -> Label,
         action: @escaping () -> Void,
         onTriggerHaptic: @escaping () -> Void = {},
-        autoRepeat: Bool = false
+        autoRepeat: Bool = false,
+        selected: Bool = false
     ) {
         self.label = AnyView(label())
         self.action = action
         self.onTriggerHaptic = onTriggerHaptic
         self.autoRepeat = autoRepeat
+        self.selected = selected
     }
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 6)
-                .fill(isPressed ? FlickKeyPalette.functionKeyPressed : FlickKeyPalette.functionKey)
-                .shadow(color: .black.opacity(0.2), radius: 1, y: 1)
+            FlickCap(pressed: selected || isPressed, function: true)
                 .padding(keyCapInset)
             label
-                .font(.system(size: 16, weight: .regular))
+                .font(.system(size: 17))
                 .foregroundStyle(.primary)
+                .opacity(showingGuide ? 0.55 : 1)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay {
@@ -289,8 +252,8 @@ struct FlickUtilityKeyView: View {
                         startRepeat()
                     }
                 },
-                onTouchMove: { _, _, _ in },
-                onTouchUp: { _, _, _ in
+                onTouchMove: { _, _ in },
+                onTouchUp: { _, _ in
                     stopRepeat()
                     if !autoRepeat {
                         action()
@@ -302,6 +265,13 @@ struct FlickUtilityKeyView: View {
                     isPressed = false
                 }
             )
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction {
+            router.settle()
+            onTriggerHaptic()
+            action()
         }
     }
 
@@ -349,20 +319,6 @@ struct FlickInteractionState: Equatable {
         }
     }
 
-    /// Only the directional preview needs the key hidden: it is drawn offset
-    /// towards the flick, so the original cap would still show beside it. The
-    /// touch-down cap sits centred and is larger than the key, so it covers it.
-    /// (Only one popup renders at a time — see `FlickPopupKey.reduce` — so a
-    /// second finger during rollover must not blank its own key.)
-    var hidesBaseKey: Bool {
-        if case .quick(let direction) = phase {
-            return direction != nil
-        }
-        return false
-    }
-
-    /// Native puts the enlarged center cap up the instant the finger lands; the
-    /// full flick guide follows only if the press turns into a hold.
     mutating func touchDown() {
         isPressed = true
         phase = .quick(nil)
@@ -391,22 +347,89 @@ struct FlickInteractionState: Equatable {
     }
 }
 
-/// Native iOS keyboard surface colors, replicated for the hand-built flick grid.
-/// KeyboardKit paints these automatically for the QWERTY layout; the flick grid
-/// is pure SwiftUI, so it needs its own tokens. Values approximate the system
-/// keyboard — lighter "input" (kana) keys, darker function keys — in both
-/// light and dark mode.
-enum FlickKeyPalette {
-    static let kanaKey = dynamic(light: .white,
-                                 dark: UIColor(white: 0.42, alpha: 1))
-    static let kanaKeyPressed = dynamic(light: UIColor(white: 0.90, alpha: 1),
-                                        dark: UIColor(white: 0.32, alpha: 1))
-    static let functionKey = dynamic(light: UIColor(red: 0.67, green: 0.69, blue: 0.72, alpha: 1),
-                                     dark: UIColor(white: 0.29, alpha: 1))
-    static let functionKeyPressed = dynamic(light: .white,
-                                            dark: UIColor(white: 0.42, alpha: 1))
+private struct FlickKeyFace: View {
+    let key: FlickKanaTable.FlickKey
+    let preview: String?
 
-    private static func dynamic(light: UIColor, dark: UIColor) -> Color {
+    @ViewBuilder var body: some View {
+        if let preview, preview != key.center {
+            Text(verbatim: preview).font(.system(size: 23)).offset(y: -1)
+        } else {
+            switch key.center {
+            case "^_^":
+                ZStack {
+                    Text("^^").font(.system(size: 17)).tracking(-1).offset(y: -0.5)
+                    Rectangle().frame(width: 9, height: 1.5).offset(y: 5)
+                }
+            case "小ﾞﾟ":
+                ZStack {
+                    Text("ﾞ ﾟ").font(.system(size: 23)).offset(x: 2, y: 0)
+                    Text("小").font(.system(size: 14)).offset(y: 5)
+                }
+            case "わ":
+                ZStack {
+                    Text("わ").font(.system(size: 23)).offset(y: -1)
+                    Rectangle().frame(width: 11, height: 1.3).offset(x: 8, y: 12.5)
+                }
+            case "、":
+                Text(verbatim: "､｡?!").font(.system(size: 22)).tracking(0.45).offset(y: -1.5)
+            case "0"..."9":
+                VStack(spacing: -2) {
+                    Text(verbatim: key.center).font(.system(size: 20))
+                    Text(verbatim: [key.left, key.top, key.right].compactMap { $0 }.joined())
+                        .font(.system(size: 12)).tracking(1)
+                }
+            default:
+                Text(verbatim: key.face)
+                    .font(.system(size: key.display == nil ? 23 : key.center == "(" || key.face == ".,-/" ? 13 : 16))
+                    .tracking(key.display == nil ? 0 : 1.8)
+                    .lineLimit(1).minimumScaleFactor(0.65)
+                    .offset(y: key.display == nil ? -1 : 0)
+            }
+        }
+    }
+}
+
+private struct FlickCap: View {
+    let pressed: Bool
+    var function = false
+    @Environment(\.flickBottomTrim) private var bottomTrim
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: FlickKeyPalette.modern ? 10 : 5, style: .continuous)
+        shape.fill(pressed ? FlickKeyPalette.pressed : function ? FlickKeyPalette.functionKey : FlickKeyPalette.cap)
+            .background {
+                if !FlickKeyPalette.modern {
+                    shape.fill(.black.opacity(0.35))
+                        .overlay { shape.offset(y: -1).blendMode(.destinationOut) }
+                        .compositingGroup()
+                        .offset(y: 1)
+                }
+            }
+            .padding(.bottom, bottomTrim)
+    }
+}
+
+enum FlickKeyPalette {
+    static var modern: Bool {
+        if #available(iOS 26, *) { return true }
+        return false
+    }
+
+    static let kanaKey = dynamic(.white, modern ? rgb(96, 96, 97) : rgb(150, 150, 150))
+    static let guide = dynamic(modern ? .white : rgb(253, 253, 253), modern ? rgb(106, 106, 106) : rgb(153, 153, 153))
+    static let gutter = dynamic(modern ? rgb(226, 228, 232) : rgb(209, 212, 217),
+                                modern ? rgb(66, 66, 67) : rgb(105, 105, 105)).opacity(0.025)
+    static let cap = dynamic(.white, UIColor.white.withAlphaComponent(modern ? 0.16 : 0.30))
+    static let functionKey = modern ? cap : dynamic(rgb(171, 177, 186), UIColor.white.withAlphaComponent(0.075))
+    static let pressed = dynamic(modern ? rgb(231, 232, 236) : rgb(171, 177, 186), rgb(78, 78, 79))
+    static let selection = modern ? dynamic(rgb(0, 136, 255), rgb(0, 145, 255)) : Color(red: 0, green: 122/255, blue: 1)
+
+    private static func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> UIColor {
+        UIColor(red: r / 255, green: g / 255, blue: b / 255, alpha: 1)
+    }
+
+    private static func dynamic(_ light: UIColor, _ dark: UIColor) -> Color {
         Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? dark : light })
     }
 }

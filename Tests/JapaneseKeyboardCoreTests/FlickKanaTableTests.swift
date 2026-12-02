@@ -30,9 +30,6 @@ final class FlickKanaTableTests: XCTestCase {
         }
     }
 
-    /// The 小書き key's center is a cap label, not text: its tap toggles the
-    /// previous kana. A flick that lands on an unmapped direction commits the
-    /// center everywhere else, and must do nothing here.
     func testOnlyKogakiHasANonInsertableCenter() {
         XCTAssertFalse(FlickKanaTable.kogaki.centerIsInsertable)
         for key in FlickKanaTable.kanaKeys {
@@ -66,7 +63,7 @@ final class FlickKanaTableTests: XCTestCase {
         XCTAssertEqual(FlickKanaTable.tapCycle(for: FlickKanaTable.a), ["あ", "い", "う", "え", "お"])
         XCTAssertEqual(FlickKanaTable.tapCycle(for: FlickKanaTable.ya), ["や", "ゆ", "よ"])
         XCTAssertEqual(FlickKanaTable.tapCycle(for: FlickKanaTable.wa), ["わ", "を", "ん", "ー"])
-        XCTAssertEqual(FlickKanaTable.tapCycle(for: FlickKanaTable.kutoten), ["、", "。", "？", "！", "・"])
+        XCTAssertEqual(FlickKanaTable.tapCycle(for: FlickKanaTable.kutoten), ["、", "。", "？", "！"])
     }
 
     func testSpecialKeysDoNotHaveTapCycles() {
@@ -74,12 +71,10 @@ final class FlickKanaTableTests: XCTestCase {
         XCTAssertNil(FlickKanaTable.tapCycle(for: FlickKanaTable.kaomoji))
     }
 
-    func testKogakiFlicks() {
-        XCTAssertEqual(FlickKanaTable.kogaki.center, "小ﾞﾟ")
-        XCTAssertEqual(FlickKanaTable.kogaki.character(for: .left), "ぁ")
-        XCTAssertEqual(FlickKanaTable.kogaki.character(for: .top), "ゃ")
-        XCTAssertEqual(FlickKanaTable.kogaki.character(for: .right), "っ")
-        XCTAssertEqual(FlickKanaTable.kogaki.character(for: .bottom), "ゔ")
+    func testModifierHasNoDirectionalInsertions() {
+        for direction: FlickKanaTable.FlickDirection in [.left, .top, .right, .bottom] {
+            XCTAssertNil(FlickKanaTable.kogaki.character(for: direction))
+        }
     }
 
     func testKutotenFlicks() {
@@ -87,7 +82,13 @@ final class FlickKanaTableTests: XCTestCase {
         XCTAssertEqual(FlickKanaTable.kutoten.character(for: .left), "。")
         XCTAssertEqual(FlickKanaTable.kutoten.character(for: .top), "？")
         XCTAssertEqual(FlickKanaTable.kutoten.character(for: .right), "！")
-        XCTAssertEqual(FlickKanaTable.kutoten.character(for: .bottom), "・")
+        XCTAssertNil(FlickKanaTable.kutoten.character(for: .bottom))
+    }
+
+    func testNumberPageUsesTheSymbolsPrintedOnTheNativeGuide() {
+        XCTAssertEqual(FlickKanaTable.num4.top, "＊")
+        XCTAssertEqual(FlickKanaTable.num9.top, "|")
+        XCTAssertEqual(FlickKanaTable.num0.left, "〜")
     }
 
     func testToggleDakuten() {
@@ -105,7 +106,12 @@ final class FlickKanaTableTests: XCTestCase {
         XCTAssertEqual(FlickKanaTable.toggledForm(of: "あ"), "ぁ")
         XCTAssertEqual(FlickKanaTable.toggledForm(of: "ぁ"), "あ")
         XCTAssertEqual(FlickKanaTable.toggledForm(of: "つ"), "っ")
-        XCTAssertEqual(FlickKanaTable.toggledForm(of: "っ"), "つ")
+        XCTAssertEqual(FlickKanaTable.toggledForm(of: "っ"), "づ")
+        XCTAssertEqual(FlickKanaTable.toggledForm(of: "づ"), "つ")
+        XCTAssertEqual(FlickKanaTable.toggledForm(of: "ぅ"), "ゔ")
+        XCTAssertEqual(FlickKanaTable.toggledForm(of: "ゔ"), "う")
+        XCTAssertEqual(FlickKanaTable.toggledForm(of: "わ"), "ゎ")
+        XCTAssertEqual(FlickKanaTable.toggledForm(of: "ゎ"), "わ")
     }
 
     func testToggleSmallYoon() {

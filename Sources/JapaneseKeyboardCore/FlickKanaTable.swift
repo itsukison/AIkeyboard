@@ -12,7 +12,7 @@ import Foundation
 ///  [→ ]  [あ] [か] [さ] [⌫]
 ///  [↺ ]  [た] [な] [は] [空白]
 ///  [ABC] [ま] [や] [ら] [⏎ ]
-///  [🌐]  [^_^/小ﾞﾟ][わ] [、。][⏎ ]
+///  [   ] [^_^/小ﾞﾟ][わ] [、。?!][⏎ ]
 /// ```
 public enum FlickKanaTable {
 
@@ -32,9 +32,7 @@ public enum FlickKanaTable {
         public let right: String?
         public let bottom: String?
         /// False when `center` is a key-cap label rather than text to insert —
-        /// only the 小書き key, whose center tap mutates the previous kana. A
-        /// flick onto a direction the key doesn't map commits `center` like
-        /// native; on that key it must do nothing instead.
+        /// the 小書き key cycles the preceding kana for any direction.
         public let centerIsInsertable: Bool
 
         public init(center: String, display: String? = nil, left: String? = nil, top: String? = nil, right: String? = nil, bottom: String? = nil, centerIsInsertable: Bool = true) {
@@ -78,10 +76,7 @@ public enum FlickKanaTable {
 
     // MARK: - 小書き key (small kana / dakuten / handakuten)
 
-    /// Flick alternatives for the 小書き key. Center tap toggles the last
-    /// kana's character type via `toggleCharacterType`; the flicks insert
-    /// small kana directly.
-    public static let kogaki = FlickKey(center: "小ﾞﾟ", left: "ぁ", top: "ゃ", right: "っ", bottom: "ゔ", centerIsInsertable: false)
+    public static let kogaki = FlickKey(center: "小ﾞﾟ", centerIsInsertable: false)
 
     /// Shown in the 小書き slot when not composing (native swaps the two): a
     /// kaomoji key whose center inserts "^_^". No flick alternatives.
@@ -89,7 +84,7 @@ public enum FlickKanaTable {
 
     // MARK: - くてんてん key (punctuation)
 
-    public static let kutoten = FlickKey(center: "、", left: "。", top: "？", right: "！", bottom: "・")
+    public static let kutoten = FlickKey(center: "、", left: "。", top: "？", right: "！")
 
     // MARK: - ABC (English) page — center tap inserts the first letter, flicks
     // insert the rest. Letters are lowercase; the a/A key toggles case.
@@ -111,14 +106,14 @@ public enum FlickKanaTable {
     public static let num1 = FlickKey(center: "1", left: "☆", top: "♪", right: "→")
     public static let num2 = FlickKey(center: "2", left: "¥", top: "$", right: "€")
     public static let num3 = FlickKey(center: "3", left: "%", top: "°", right: "#")
-    public static let num4 = FlickKey(center: "4", left: "○", top: "*", right: "・")
+    public static let num4 = FlickKey(center: "4", left: "○", top: "＊", right: "・")
     public static let num5 = FlickKey(center: "5", left: "+", top: "×", right: "÷")
     public static let num6 = FlickKey(center: "6", left: "<", top: "=", right: ">")
     public static let num7 = FlickKey(center: "7", left: "「", top: "」", right: ":")
     public static let num8 = FlickKey(center: "8", left: "〒", top: "々", right: "〆")
-    public static let num9 = FlickKey(center: "9", left: "^", top: "¦", right: "\\")
+    public static let num9 = FlickKey(center: "9", left: "^", top: "|", right: "\\")
     public static let numParens = FlickKey(center: "(", display: "()[]", left: ")", top: "[", right: "]")
-    public static let num0 = FlickKey(center: "0", left: "~", top: "…")
+    public static let num0 = FlickKey(center: "0", left: "〜", top: "…")
     public static let numPunct = FlickKey(center: ".", display: ".,-/", left: ",", top: "-", right: "/")
 
     // MARK: - Character-type toggle (小書き center tap)
@@ -127,18 +122,19 @@ public enum FlickKanaTable {
     /// Used by the 小書き key's center tap: pop the last kana, look it up
     /// here, push the result. Keys not present have no alternate form.
     public static let toggleCycle: [String: String] = [
-        // Small vowels (bidirectional)
+        // Small vowels
         "あ": "ぁ", "ぁ": "あ",
         "い": "ぃ", "ぃ": "い",
-        "う": "ぅ", "ぅ": "う",
+        "う": "ぅ", "ぅ": "ゔ", "ゔ": "う",
         "え": "ぇ", "ぇ": "え",
         "お": "ぉ", "ぉ": "お",
         // Small yoon (bidirectional)
         "や": "ゃ", "ゃ": "や",
         "ゆ": "ゅ", "ゅ": "ゆ",
         "よ": "ょ", "ょ": "よ",
-        // Sokuon (bidirectional)
-        "つ": "っ", "っ": "つ",
+        // Small and voiced forms
+        "つ": "っ", "っ": "づ", "づ": "つ",
+        "わ": "ゎ", "ゎ": "わ",
         // Dakuten (bidirectional)
         "か": "が", "が": "か",
         "き": "ぎ", "ぎ": "き",
@@ -182,6 +178,6 @@ public enum FlickKanaTable {
         "や": ["や", "ゆ", "よ"],
         "ら": ["ら", "り", "る", "れ", "ろ"],
         "わ": ["わ", "を", "ん", "ー"],
-        "、": ["、", "。", "？", "！", "・"],
+        "、": ["、", "。", "？", "！"],
     ]
 }

@@ -15,3 +15,8 @@ conversion_gapfill.tsv — curated words the bundled azooKey dictionary
   Station source: Seo-4d696b75/station_database (CC BY 4.0).
   KanaKanjiAdapter builds these into the converter's user dictionary
   (user.louds) at init so they rank as first-class lattice words.
+
+romaji_swipe_words.bin contains romanized readings derived from the bundled
+azooKey dictionary (Apache 2.0). Rebuild with scripts/build_romaji_swipe_words.py
+and the pinned dictionary's Dictionary/louds directory. Only the bucket for the
+first and last letter is scanned when a word swipe settles.

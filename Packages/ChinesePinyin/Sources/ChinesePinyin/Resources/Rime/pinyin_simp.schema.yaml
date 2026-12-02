@@ -1,0 +1,43 @@
+__build_info:
+  rime_version: 1.18.0
+  timestamps:
+    default: 1767225600
+    default.custom: 0
+    pinyin_simp.custom: 0
+    pinyin_simp.schema: 1767225600
+engine:
+  processors:
+    - speller
+    - selector
+    - navigator
+    - express_editor
+  segmentors:
+    - abc_segmentor
+    - fallback_segmentor
+  translators:
+    - script_translator
+menu:
+  page_size: 9
+schema:
+  name: "简体拼音"
+  schema_id: pinyin_simp
+  version: 1.0
+speller:
+  algebra:
+    - "erase/^(hm|m|n|ng)$/"
+    - "abbrev/^([a-z]).+$/$1/"
+    - "derive/^([nl])ue$/$1ve/"
+    - "derive/^([jqxy])u/$1v/"
+    - "derive/([aeiou])ng$/$1gn/"
+    - "derive/^(?!mian$)(.*)([iu])a(o|ng?)$/$1a$2$3/"
+    - "derive/ong$/on/"
+    - "derive/ao$/oa/"
+    - "derive/en$/em/"
+  alphabet: abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ
+  delimiter: " '"
+translator:
+  dictionary: pinyin_simp
+  enable_completion: true
+  enable_correction: true
+  enable_sentence: true
+  enable_user_dict: false

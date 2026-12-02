@@ -240,6 +240,62 @@ final class InputManagerTests: XCTestCase {
         XCTAssertEqual(im.commitText, "きょう？")
     }
 
+    func testPendingNUsesSeparateReturnFlushAndSpaceValues() {
+        let im = InputManager(learnedChoice: { _ in nil })
+        im.appendRomaji("n")
+        XCTAssertEqual(im.returnText, "n")
+        XCTAssertEqual(im.commitText, "ん")
+        im.selectNextCandidate()
+        XCTAssertEqual(im.markedText, "n")
+        XCTAssertEqual(im.returnText, "に")
+        var accepted: [String] = []
+        im.onAcceptRomajiCandidate = { accepted.append($0.text) }
+        im.appendRomaji("a")
+        XCTAssertEqual(accepted, ["に"])
+        XCTAssertEqual(im.markedText, "あ")
+    }
+
+    func testFirstSpaceFreezesFreshOrLearnedChoiceDuringConversion() async {
+        for preference in [nil, "から"] as [String?] {
+            let im = InputManager(learnedChoice: { _ in preference })
+            im.setAdapter(KanaKanjiAdapter())
+            im.appendRomajiStroke("ka")
+            im.selectNextCandidate()
+            await im.currentConversionTask()?.value
+            XCTAssertEqual(im.returnText, preference ?? "か")
+            var updates: [String] = []
+            im.onAcceptRomajiCandidate = { updates.append("commit " + $0.text) }
+            im.onMarkedTextDidChange = { updates.append($0) }
+            im.appendRomaji("a")
+            XCTAssertEqual(updates, ["commit " + (preference ?? "か"), "あ"])
+        }
+    }
+
+    func testKeyboardStylesWithLegacySelectionKeepTheirSpaceBehavior() {
+        let im = InputManager(usesRomajiSelection: false)
+        im.appendRomaji("n")
+        im.selectNextCandidate()
+        XCTAssertNil(im.selectedCandidateIndex)
+        XCTAssertEqual(im.returnText, "ん")
+    }
+
+    func testSwipeDecoderSeparatesShortCorrectionsFromWordsAndLoops() {
+        var centers: [Character: CGPoint] = [:]
+        for (row, leading, y) in [("qwertyuiop", 20, 0), ("asdfghjkl-", 20, 54), ("zxcvbnm", 80, 108)] {
+            for (index, letter) in row.enumerated() {
+                centers[letter] = CGPoint(x: CGFloat(leading + 40 * index), y: CGFloat(y))
+            }
+        }
+        func decode(_ path: String) -> String? {
+            RomajiSwipeDecoder.decode(path.compactMap { centers[$0] }, centers: centers, keyWidth: 40)
+        }
+        XCTAssertNil(decode("kl"))
+        XCTAssertNil(decode("ko"))
+        XCTAssertEqual(decode("klk"), "kko")
+        XCTAssertEqual(decode("arigatou"), "arigatou")
+        XCTAssertEqual(decode("sushi"), "sushi")
+    }
+
     // Learned next-word history surfaces in the prediction bar after a commit.
     // With no adapter set, requestPrediction takes the synchronous learned-only
     // path, so we can assert without awaiting azooKey.

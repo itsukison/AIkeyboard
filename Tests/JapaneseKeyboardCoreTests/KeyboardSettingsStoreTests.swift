@@ -19,6 +19,12 @@ final class KeyboardSettingsStoreTests: XCTestCase {
         super.tearDown()
     }
 
+    func testFlickOnlyDefaultsOffAndReadsThePersistedChoice() {
+        XCTAssertFalse(KeyboardSettingsStore.readFlickOnly(defaults: defaults))
+        defaults.set(true, forKey: KeyboardSettingsStore.flickOnlyKey)
+        XCTAssertTrue(KeyboardSettingsStore.readFlickOnly(defaults: UserDefaults(suiteName: suiteName)))
+    }
+
     func testKeyboardKeySizeDefaultsToStandard() {
         XCTAssertEqual(
             KeyboardSettingsStore.readKeyboardKeySizePreset(defaults: defaults),
@@ -63,6 +69,36 @@ final class KeyboardSettingsStoreTests: XCTestCase {
 
     func testKeyClickSoundEnabledDefaultsToTrue() {
         XCTAssertTrue(KeyboardSettingsStore.readKeyClickSoundEnabled(defaults: defaults))
+    }
+
+    func testHapticsEnabledDefaultsToTrue() {
+        XCTAssertTrue(KeyboardSettingsStore.readHapticsEnabled(defaults: defaults))
+    }
+
+    func testHapticsEnabledPreservesStoredFalse() {
+        KeyboardSettingsStore.writeHapticsEnabled(false, defaults: defaults)
+
+        XCTAssertFalse(KeyboardSettingsStore.readHapticsEnabled(defaults: defaults))
+        XCTAssertEqual(defaults.object(forKey: KeyboardSettingsStore.hapticsEnabledKey) as? Bool, false)
+    }
+
+    func testHapticsEnabledPreservesStoredTrue() {
+        KeyboardSettingsStore.writeHapticsEnabled(true, defaults: defaults)
+
+        XCTAssertTrue(KeyboardSettingsStore.readHapticsEnabled(defaults: defaults))
+        XCTAssertEqual(defaults.object(forKey: KeyboardSettingsStore.hapticsEnabledKey) as? Bool, true)
+    }
+
+    func testHapticsEnabledDefaultsToTrueWithoutDefaults() {
+        XCTAssertTrue(KeyboardSettingsStore.readHapticsEnabled(defaults: nil))
+    }
+
+    func testReadingHapticsDefaultDoesNotPersistPreference() {
+        XCTAssertNil(defaults.object(forKey: KeyboardSettingsStore.hapticsEnabledKey))
+
+        XCTAssertTrue(KeyboardSettingsStore.readHapticsEnabled(defaults: defaults))
+
+        XCTAssertNil(defaults.object(forKey: KeyboardSettingsStore.hapticsEnabledKey))
     }
 
     func testKeyClickSoundEnabledRoundTrip() {

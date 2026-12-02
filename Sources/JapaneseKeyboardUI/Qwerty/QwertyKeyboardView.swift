@@ -6,6 +6,12 @@ import SwiftUI
 import UIKit
 
 public struct QwertyKeyboardView: View {
+    @Environment(\.legibilityWeight) private var legibilityWeight
+    private let hasEmojiKeyboard: Bool
+    private let romajiTouches: RomajiTouchSession?
+    private let onRomajiStroke: (String) -> Void
+    private let onLiteral: (String) -> Void
+    private let onTouchFeedback: () -> Void
     public let services: Keyboard.Services
     @ObservedObject public var keyboardContext: KeyboardContext
     // Intentionally NOT @ObservedObject: keystrokes mutate @Published state on
@@ -29,6 +35,10 @@ public struct QwertyKeyboardView: View {
         keyboardContext: KeyboardContext,
         inputManager: InputManager,
         keySizeObserver: KeyboardKeySizeObserver,
+        romajiTouches: RomajiTouchSession? = nil,
+        onRomajiStroke: @escaping (String) -> Void = { _ in },
+        onLiteral: @escaping (String) -> Void = { _ in },
+        onTouchFeedback: @escaping () -> Void = {},
         onSelectCandidate: @escaping (Candidate) -> Void,
         onTriggerHaptic: @escaping () -> Void = {},
         toolbarContent: AnyView? = nil,
@@ -36,6 +46,11 @@ public struct QwertyKeyboardView: View {
         shouldForceLowercaseAlphabeticCharacters: @escaping () -> Bool = { false },
         manualKeyboardCase: @escaping () -> Keyboard.KeyboardCase? = { nil }
     ) {
+        self.hasEmojiKeyboard = romajiTouches != nil && UITextInputMode.activeInputModes.contains { $0.primaryLanguage == "emoji" }
+        self.romajiTouches = romajiTouches
+        self.onRomajiStroke = onRomajiStroke
+        self.onLiteral = onLiteral
+        self.onTouchFeedback = onTouchFeedback
         self.services = services
         self.keyboardContext = keyboardContext
         self.inputManager = inputManager
@@ -54,67 +69,124 @@ public struct QwertyKeyboardView: View {
                 layout: keyboardLayout,
                 services: services,
                 buttonContent: { params in
-                    switch params.item.action {
-                    case .nextKeyboard:
-                        Image(systemName: "globe")
-                            .font(.system(size: 22, weight: .regular))
-                    case .keyboardType(.symbolic):
-                        Text("#+=")
-                            .font(.system(size: NativeKeyMetrics.modeLabelFontSize, weight: .regular))
-                            .foregroundStyle(.primary)
-                    // Native labels this key `.?123` on iPad and `123` on iPhone.
-                    case .keyboardType(.numeric):
-                        Text(isPadKeyboard ? ".?123" : "123")
-                            .font(.system(size: NativeKeyMetrics.modeLabelFontSize, weight: .regular))
-                            .foregroundStyle(.primary)
-                    // KeyboardKit ships no CJK locale, so its own label for this
-                    // key resolves to empty on ja_JP and the cap rendered blank.
-                    case .keyboardType(.alphabetic):
-                        Text("あいう")
-                            .font(.system(size: NativeKeyMetrics.modeLabelFontSize, weight: .regular))
-                            .foregroundStyle(.primary)
-                    case .character(let s) where s == NativeKeyMetrics.kaomoji:
-                        Text(s)
-                            .font(.system(size: NativeKeyMetrics.modeLabelFontSize, weight: .regular))
-                            .foregroundStyle(.primary)
-                    // Not on the iPad letter page: 、。 carry a swipe-down hint
-                    // label there, and replacing the whole button content would
-                    // drop it. KeyboardKit's own content keeps the hint, at the
-                    // cost of the em-box offset this branch exists to correct.
-                    case .character(let s) where NativeKeyMetrics.usesProportionalMetrics(s)
-                        && !(isPadKeyboard && keyboardContext.keyboardType == .alphabetic):
-                        Text(s)
-                            .font(NativeKeyMetrics.proportionalFont(
-                                ofSize: characterFontSize(for: params.item.action)
-                            ))
-                            .foregroundStyle(.primary)
-                    case .character("-") where keyboardContext.keyboardType == .alphabetic:
-                        Text("ー")
-                            .font(.system(size: 22, weight: .regular))
-                            .foregroundStyle(.primary)
-                    case .shift:
-                        ShiftKeyLabel(keyboardCase: manualKeyboardCase())
-                    case .space:
-                        SpaceKeyLabel(inputManager: inputManager)
-                    case .primary:
-                        PrimaryKeyLabel(inputManager: inputManager, usesNewlineGlyph: isPadKeyboard)
-                    default:
+                    if usesLargePadLayout {
+                        largePadLabel(for: params.item, fallback: params.view)
+                    } else if usesModernPhoneCaps {
+                        phoneLabel(for: params.item.action, fallback: params.view)
+                    } else {
+                        switch params.item.action {
+                        case .nextKeyboard:
+                            Image(systemName: "globe")
+                                .font(.system(size: 22, weight: .regular))
+                        case .keyboardType(.symbolic):
+                            Text("#+=")
+                                .font(.system(size: NativeKeyMetrics.modeLabelFontSize, weight: .regular))
+                                .foregroundStyle(.primary)
+                        // Native labels this key `.?123` on iPad and `123` on iPhone.
+                        case .keyboardType(.numeric):
+                            Text(isPadKeyboard ? ".?123" : "123")
+                                .font(.system(size: NativeKeyMetrics.modeLabelFontSize, weight: .regular))
+                                .foregroundStyle(.primary)
+                        // KeyboardKit ships no CJK locale, so its own label for this
+                        // key resolves to empty on ja_JP and the cap rendered blank.
+                        case .keyboardType(.alphabetic):
+                            Text("あいう")
+                                .font(.system(size: NativeKeyMetrics.modeLabelFontSize, weight: .regular))
+                                .foregroundStyle(.primary)
+                        case .character(let s) where s == NativeKeyMetrics.kaomoji:
+                            Text(s)
+                                .font(.system(size: NativeKeyMetrics.modeLabelFontSize, weight: .regular))
+                                .foregroundStyle(.primary)
+                        // Not on the iPad letter page: 、。 carry a swipe-down hint
+                        // label there, and replacing the whole button content would
+                        // drop it. KeyboardKit's own content keeps the hint, at the
+                        // cost of the em-box offset this branch exists to correct.
+                        case .character(let s) where NativeKeyMetrics.usesProportionalMetrics(s)
+                            && !(isPadKeyboard && keyboardContext.keyboardType == .alphabetic):
+                            Text(s)
+                                .font(NativeKeyMetrics.proportionalFont(
+                                    ofSize: characterFontSize(for: params.item.action)
+                                ))
+                                .foregroundStyle(.primary)
+                        case .character("-") where keyboardContext.keyboardType == .alphabetic:
+                            Text("ー")
+                                .font(.system(size: 22, weight: .regular))
+                                .foregroundStyle(.primary)
+                        case .shift:
+                            ShiftKeyLabel(keyboardCase: manualKeyboardCase())
+                        case .space:
+                            SpaceKeyLabel(inputManager: inputManager)
+                        case .primary:
+                            PrimaryKeyLabel(inputManager: inputManager, usesNewlineGlyph: isPadKeyboard)
+                        default:
+                            params.view
+                        }
+                    }
+                },
+                buttonView: { params in
+                    if usesLargePadLayout, case .primary = params.item.action, params.item.alignment == .topTrailing {
+                        params.view.overlay(alignment: .bottomTrailing) {
+                            GeometryReader { geometry in
+                                let rect = geometry.size
+                                let width = (rect.width * 90.5 / 109) - 7
+                                Rectangle().fill(keyboardContext.colorScheme == .dark
+                                    ? Color(red: 96/255, green: 96/255, blue: 97/255) : .white)
+                                    .frame(width: width, height: 31)
+                                    .position(x: rect.width - 3.5 - width / 2, y: rect.height + 2)
+                            }.allowsHitTesting(false)
+                        }
+                    } else if romajiTouches != nil, case let .character(value) = params.item.action,
+                              (!isPadKeyboard || usesLargePadLayout || isRomajiLetter(value)) {
+                        let insets = params.item.edgeInsets
+                        params.view.anchorPreference(key: RomajiKeyAnchors.self, value: .bounds) { anchor in
+                            [RomajiKeyAnchor(letter: value, secondary: params.item.secondaryAction?.romajiSecondary,
+                                             isRomaji: isRomajiLetter(value),
+                                             fieldLegend: fieldLegend(for: value),
+                                             appearance: romajiKeyAppearance,
+                                             capInsets: UIEdgeInsets(top: insets.top, left: insets.leading,
+                                                                     bottom: insets.bottom, right: insets.trailing),
+                                             bounds: anchor)]
+                        }
+                    } else {
                         params.view
                     }
                 },
-                buttonView: { $0.view },
                 collapsedView: { $0.view },
                 emojiKeyboard: { $0.view },
                 toolbar: { _ in
-                    if let toolbarContent {
-                        toolbarContent
-                    } else {
-                        AnyView(CandidateBar(inputManager: inputManager, onTriggerHaptic: onTriggerHaptic, onSelect: onSelectCandidate))
+                    (toolbarContent ?? AnyView(CandidateBar(
+                        inputManager: inputManager, onTriggerHaptic: onTriggerHaptic, onSelect: onSelectCandidate
+                    )))
+                    .mask {
+                        if let romajiTouches, alignsPortraitPhoneToolbar {
+                            RomajiToolbarMask(occlusion: romajiTouches.toolbarOcclusion)
+                        } else { Color.white }
                     }
+                    .offset(y: alignsPortraitPhoneToolbar ? 3 : 0)
                 }
             )
             .keyboardButtonStyle { params in
                 var style = params.standardStyle()
+                if usesModernPhoneCaps || usesLargePadLayout {
+                    style.cornerRadius = usesLargePadLayout ? 12 : 8
+                    style.shadow = nil
+                    if !params.isPressed {
+                        style.backgroundOpacity = 1
+                        let fill: Color = params.context.colorScheme == .dark ? .white.opacity(0.16) : .white
+                        switch params.action {
+                        case .primary(.return), .primary(.newLine), .primary(.next):
+                            style.backgroundColor = fill
+                            style.foregroundColor = .primary
+                        case .primary(.send), .primary(.go), .primary(.search):
+                            style.backgroundColor = params.context.colorScheme == .dark ? Color(uiColor: .systemBlue) : Color(red: 0, green: 122/255, blue: 1)
+                            style.foregroundColor = .white
+                        case .none: style.backgroundColor = .clear
+                        case .primary: break
+                        default: style.backgroundColor = fill
+                        }
+                    }
+                    return style
+                }
                 // Match native iOS 26 key caps: KeyboardKit's default corner
                 // radius reads rounder than the system keyboard.
                 style.cornerRadius = NativeKeyMetrics.cornerRadius
@@ -159,11 +231,158 @@ public struct QwertyKeyboardView: View {
                 }
                 return style
             }
+            .padding(.horizontal, usesModernPhoneCaps ? 3.5 : 0)
+            .overlayPreferenceValue(RomajiKeyAnchors.self) { anchors in
+                if let romajiTouches {
+                    GeometryReader { geometry in
+                        let keys = anchors.map { RomajiKey(letter: $0.letter, secondary: $0.secondary,
+                                                            isRomaji: $0.isRomaji, fieldLegend: $0.fieldLegend, appearance: $0.appearance,
+                                                            capInsets: $0.capInsets, frame: geometry[$0.bounds]) }
+                        let rows = Dictionary(grouping: keys) { $0.frame.midY.rounded() }
+                        ForEach(rows.keys.sorted(), id: \.self) { y in
+                            let frame = (rows[y] ?? []).reduce(CGRect.null) { $0.union($1.frame) }
+                            RomajiRowSurface(session: romajiTouches, keys: keys, origin: frame.origin,
+                                             stroke: onRomajiStroke, literal: onLiteral, feedback: onTouchFeedback)
+                                .frame(width: frame.width, height: frame.height)
+                                .position(x: frame.midX, y: frame.midY)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                }
+            }
+            // KeyboardKit already leaves space above the toolbar on portrait phones.
+            .padding(.top, alignsPortraitPhoneToolbar ? -6 : 0)
+            .offset(y: usesLargePadLayout ? 1 : 0)
 
             if let overlayContent {
                 overlayContent
             }
         }
+    }
+
+    private var usesLargePadLayout: Bool {
+        if #available(iOS 26, *) {
+            return romajiTouches != nil && isPadKeyboard && min(keyboardContext.screenSize.width, keyboardContext.screenSize.height) >= 1024
+        }
+        return false
+    }
+
+    @ViewBuilder
+    private func largePadLabel(for item: KeyboardLayout.Item, fallback: some View) -> some View {
+        switch item.action {
+        case .character(let value):
+            let main = RomajiKeyLegend.title(value, alphabetic: keyboardContext.keyboardType == .alphabetic)
+            let hint = item.secondaryAction?.romajiSecondary
+            if legibilityWeight != .bold, case let .largePad(page) = romajiKeyAppearance,
+               let glyph = RomajiLegendArt.get(.pad, page.rawValue + value) {
+                glyph.label(value)
+            } else if let hint {
+                VStack(spacing: 1) {
+                    Text(verbatim: RomajiKeyLegend.title(hint, alphabetic: false))
+                    Text(verbatim: main)
+                }.font(.system(size: 16))
+            } else {
+                Text(verbatim: main).font(.system(size: value == "^_^" ? 16 : 21))
+            }
+        case .keyboardType(.numeric): Text(".?123").font(.system(size: 17)).padding(10)
+        case .keyboardType(.alphabetic): Text("あいう").font(.system(size: 17)).padding(10)
+        case .primary where item.alignment == .topTrailing:
+            Color.clear.accessibilityLabel("改行")
+        case .primary(.return), .primary(.newLine), .backspace:
+            phoneLabel(for: item.action, fallback: fallback).padding(10)
+        case .space: phoneLabel(for: item.action, fallback: fallback)
+        case .shift: ShiftKeyLabel(keyboardCase: manualKeyboardCase()).padding(10)
+        case .tab: Image(systemName: "arrow.right.to.line").font(.system(size: 18)).padding(10)
+        case .nextKeyboard: Image(systemName: "globe").font(.system(size: 18)).padding(10)
+        case .dismissKeyboard: Image(systemName: "keyboard.chevron.compact.down").font(.system(size: 19)).padding(10)
+        default: fallback
+        }
+    }
+
+    private var romajiKeyAppearance: RomajiKeyAppearance {
+        if usesLargePadLayout {
+            let shifted = manualKeyboardCase() == .uppercased || manualKeyboardCase() == .capsLocked
+            return .largePad(keyboardContext.keyboardType == .alphabetic ? (shifted ? .shift : .alpha) : .num)
+        }
+        if isPadKeyboard { return .pad }
+        return usesModernPhoneCaps ? .modernPhone : .classicPhone
+    }
+
+    private var alignsPortraitPhoneToolbar: Bool {
+        usesModernPhoneCaps && keyboardContext.screenSize.height > keyboardContext.screenSize.width
+    }
+
+    private var usesModernPhoneCaps: Bool {
+        if #available(iOS 26, *) { return romajiTouches != nil && !isPadKeyboard }
+        return false
+    }
+
+    private func fieldLegend(for value: String) -> String? {
+        guard usesModernPhoneCaps, keyboardContext.keyboardType == .alphabetic, !isRomajiLetter(value) else { return nil }
+        if value == "." {
+            switch keyboardContext.keyboardInputType {
+            case .emailAddress: return "email."
+            case .webSearch: return "search."
+            default: break
+            }
+        }
+        return value
+    }
+
+    @ViewBuilder
+    private func phoneLabel(for action: KeyboardAction, fallback: some View) -> some View {
+        switch action {
+        case .character(let value):
+            let alphabetic = isRomajiLetter(value)
+            let title = RomajiKeyLegend.title(value, alphabetic: alphabetic)
+            let legend = alphabetic && value == "-" ? "ー" : value
+            let field = fieldLegend(for: value)
+            if legibilityWeight != .bold, let glyph = RomajiLegendArt.get(field == nil ? .face : .field, field ?? legend) {
+                glyph.label(legend)
+            } else {
+                Text(verbatim: title).font(.system(size: value == ".jp" ? 18 : alphabetic ? 24 : 22))
+                    .accessibilityLabel(legend)
+            }
+        case .keyboardType(.emojis):
+            Image(systemName: "face.smiling").font(.system(size: 21))
+        case .keyboardType(let type):
+            let bottom = type == .alphabetic || (type == .numeric && keyboardContext.keyboardType == .alphabetic)
+            Text(type == .alphabetic ? "あいう" : type == .symbolic ? "#+=" : "123")
+                .font(.system(size: bottom ? 18 : type == .symbolic ? 13 : 15))
+                .offset(y: bottom ? -0.5 : 0)
+        case .space:
+            ZStack {
+                if manualKeyboardCase() == .uppercased || manualKeyboardCase() == .capsLocked {
+                    Text("半角空白").font(.system(size: 18))
+                }
+                Color.clear.overlay(alignment: .bottomTrailing) {
+                    Text("あ").font(.system(size: 13)).foregroundStyle(.tertiary)
+                        .padding(.trailing, 6).padding(.bottom, 3)
+                }
+            }.accessibilityLabel("空白")
+        case .primary(.return), .primary(.newLine):
+            Image(systemName: "return").font(.system(size: 19, weight: .regular))
+                .offset(y: -0.67).accessibilityLabel("改行")
+        case .primary(.send):
+            Image(systemName: "arrow.up").font(.system(size: 19, weight: .medium)).accessibilityLabel("送信")
+        case .primary(.go), .primary(.search):
+            Image(systemName: "arrow.right").font(.system(size: 19, weight: .medium))
+                .accessibilityLabel(action == .primary(.search) ? "検索" : "開く")
+        case .primary(.next):
+            Image(systemName: "chevron.right").font(.system(size: 16)).foregroundStyle(.primary)
+                .accessibilityLabel("次へ")
+        case .backspace:
+            Image(systemName: "delete.left").font(.system(size: 19, weight: .regular))
+        case .shift:
+            ShiftKeyLabel(keyboardCase: manualKeyboardCase()).scaleEffect(0.92)
+        default:
+            fallback
+        }
+    }
+
+    private func isRomajiLetter(_ value: String) -> Bool {
+        guard keyboardContext.keyboardType == .alphabetic, value.count == 1, let c = value.first else { return false }
+        return c == "-" || (c.isASCII && c.isLetter)
     }
 
     private var isPadKeyboard: Bool {
@@ -201,6 +420,11 @@ public struct QwertyKeyboardView: View {
         // KeyboardKit's iPad layout shares almost nothing with the native
         // Japanese iPad keyboard, so it gets its own row surgery. The phone
         // path below stays exactly as it was.
+        if usesLargePadLayout {
+            layout.applyLargeRomajiPadLayout(type: keyboardContext.keyboardType,
+                                            shifted: manualKeyboardCase() != nil && manualKeyboardCase() != .lowercased)
+            return layout
+        }
         if isPadKeyboard {
             if keyboardContext.keyboardType != .alphabetic {
                 layout.insertInputModeSwitchKeyBeforeSpace()
@@ -209,7 +433,19 @@ public struct QwertyKeyboardView: View {
             layout.applyNativePadLayout(for: keyboardContext.keyboardType)
             return layout
         }
-        layout.insertInputModeSwitchKeyBeforeSpace()
+        if usesModernPhoneCaps {
+            layout.insertLongVowelKeyOnHomeRow()
+            layout.replaceEnglishPunctuationWithJapanese(for: keyboardContext.keyboardType)
+            layout.applyRomajiPhoneCaps(needsGlobe: keyboardContext.needsInputModeSwitchKey,
+                                        hasEmoji: hasEmojiKeyboard, preset: keyboardKeySizePreset,
+                                        input: keyboardContext.keyboardType == .alphabetic ? keyboardContext.keyboardInputType : .text)
+            return layout
+        }
+        if romajiTouches != nil {
+            layout.applyRomajiPhoneBottomRow(needsGlobe: keyboardContext.needsInputModeSwitchKey, hasEmoji: hasEmojiKeyboard)
+        } else {
+            layout.insertInputModeSwitchKeyBeforeSpace()
+        }
         layout.insertLongVowelKeyOnHomeRow()
         layout.replaceEnglishPunctuationWithJapanese(for: keyboardContext.keyboardType)
         // Last, so the keys inserted above are covered too.
@@ -320,6 +556,11 @@ private struct PrimaryKeyLabel: View {
 }
 
 private extension KeyboardAction {
+    var romajiSecondary: String? {
+        if case let .character(string) = self { return string }
+        return nil
+    }
+
     /// The function keys in the native iPad layout built by
     /// `applyNativePadLayout(for:)`.
     var isNativePadFunctionKey: Bool {
@@ -347,6 +588,50 @@ private struct SpaceKeyLabel: View {
 }
 
 extension KeyboardLayout {
+    mutating func applyRomajiPhoneCaps(needsGlobe: Bool, hasEmoji: Bool, preset: KeyboardKeySizePreset,
+                                      input: Keyboard.InputType = .text) {
+        applyRomajiPhoneBottomRow(needsGlobe: needsGlobe, hasEmoji: hasEmoji, input: input)
+        let adjustment = CGFloat(preset.keyCapInsetAdjustment)
+        let insets = EdgeInsets(top: 8 + adjustment, leading: max(0, 3 + adjustment),
+                                bottom: max(0, 3 + adjustment), trailing: max(0, 3 + adjustment))
+        for row in itemRows.indices {
+            for key in itemRows[row].indices { itemRows[row][key].edgeInsets = insets }
+        }
+        deviceConfiguration.buttonInsets = insets
+        idealItemInsets = insets
+    }
+
+    mutating func applyRomajiPhoneBottomRow(needsGlobe: Bool, hasEmoji: Bool, input: Keyboard.InputType = .text) {
+        guard let bottom = itemRows.indices.last,
+              let mode = itemRows[bottom].first(where: { if case .keyboardType = $0.action { true } else { false } }),
+              let primary = itemRows[bottom].first(where: { if case .primary = $0.action { true } else { false } })
+        else { return }
+
+        func key(_ action: KeyboardAction, _ width: ItemWidth) -> Item {
+            var item = mode.copy(withAction: action)
+            item.size.width = width
+            return item
+        }
+        let hasSwitch = needsGlobe || hasEmoji
+        var row = [key(mode.action, .percentage(hasSwitch ? 0.125 : 0.25))]
+        if hasSwitch { row.append(key(needsGlobe ? .nextKeyboard : .keyboardType(.emojis), .percentage(0.125))) }
+        switch input {
+        case .url:
+            row += [".", "/", ".jp"].map { key(.character($0), .available) }
+        case .emailAddress:
+            row += [key(.space, .available), key(.character("@"), .percentage(0.125)), key(.character("."), .percentage(0.125))]
+        case .webSearch:
+            row += [key(.space, .available), key(.character("."), .percentage(0.1))]
+        case .text, .emojiSearch:
+            guard itemRows[bottom].contains(where: { $0.action == .space }),
+                  !itemRows[bottom].contains(where: { if case .character = $0.action { true } else { false } }) else { return }
+            row.append(key(.space, .available))
+        @unknown default: return
+        }
+        row.append(key(primary.action, .percentage(input == .webSearch ? 0.175 : 0.25)))
+        itemRows[bottom] = row
+    }
+
     mutating func applyKeyboardKeySizePreset(_ preset: KeyboardKeySizePreset) {
         let adjustment = CGFloat(preset.keyCapInsetAdjustment)
         deviceConfiguration.buttonInsets.top += adjustment

@@ -19,6 +19,8 @@ settings:
     OTHER_SWIFT_FLAGS: -cxx-interoperability-mode=default -Xcc -std=gnu++17
 
 packages:
+  ChinesePinyin:
+    path: Packages/ChinesePinyin
   JapaneseKeyboard:
     path: .
   KeyboardKit:
@@ -49,6 +51,9 @@ targets:
       - path: GoogleService-Info.plist
     settings:
       base:
+        # The container imports Swift analytics SDKs. Only the keyboard uses C++ interop.
+        SWIFT_CXX_INTEROPERABILITY_MODE: "off"
+        OTHER_SWIFT_FLAGS: ""
         PRODUCT_BUNDLE_IDENTIFIER: com.core7.keigobutton
         INFOPLIST_FILE: iOS/Container/Resources/Info.plist
         CODE_SIGN_ENTITLEMENTS: iOS/Container/Container.entitlements
@@ -94,6 +99,8 @@ targets:
         CODE_SIGN_ENTITLEMENTS: iOS/KeyboardExtension/KeyboardExtension.entitlements
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../../Frameworks"
     dependencies:
+      - package: ChinesePinyin
+        product: ChinesePinyin
       - package: JapaneseKeyboard
         product: JapaneseKeyboardCore
       - package: JapaneseKeyboard

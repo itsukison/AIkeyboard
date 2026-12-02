@@ -70,6 +70,10 @@ public final class InputManager: ObservableObject {
     /// left-side context for 文脈考慮変換.
     public var leftContextProvider: (() -> String?)?
 
+    public var onAcceptRomajiCandidate: ((Candidate) -> Void)?
+    private let usesRomajiSelection: Bool
+    private let learnedChoice: (String) -> String?
+    private var candidatePrefix: String?
     private let buffer: any InputBuffer
     /// Learned next-word (予測変換) suggestions for a just-committed word. Read
     /// fresh from `NextWordPreferenceStore` on each commit; injected so tests
@@ -85,9 +89,11 @@ public final class InputManager: ObservableObject {
     /// syllable) reuse the in-flight or already-published candidates.
     private var lastScheduledKanaPrefix: String?
     private var kanaTapCycleState: KanaTapCycleState?
-    /// Non-nil while a finger is down on a flick key: the character that touch
-    /// is currently contributing to the buffer, which each move replaces.
-    private var flickInput: FlickInputState?
+    @Published public var flickOnly = false {
+        didSet {
+            if oldValue != flickOnly { kanaTapCycleState = nil }
+        }
+    }
     /// Left context captured when the current composition started; constant
     /// for the whole composition so conversions stay cache-friendly.
     private var compositionLeftContext: String?
@@ -98,14 +104,20 @@ public final class InputManager: ObservableObject {
             NextWordPreferenceStore.suggestions(after: committedText)
                 .map { Candidate(text: $0, reading: "") }
         },
-        kanaTapCycleTimeout: TimeInterval = 0.8
+        kanaTapCycleTimeout: TimeInterval = 0.8,
+        usesRomajiSelection: Bool? = nil,
+        learnedChoice: @escaping (String) -> String? = { input in
+            ConversionPreferenceStore.preferredJapaneseCandidate(for: input)
+        }
     ) {
         self.buffer = buffer
+        self.usesRomajiSelection = usesRomajiSelection ?? (buffer is RomajiInputBuffer)
+        self.learnedChoice = learnedChoice
         self.nextWordSuggestions = nextWordSuggestions
         self.kanaTapCycleTimeout = kanaTapCycleTimeout
     }
 
-    public func setAdapter(_ adapter: KanaKanjiAdapter) {
+    public func setAdapter(_ adapter: KanaKanjiAdapter?) {
         self.adapter = adapter
         if !buffer.isEmpty {
             refresh()
@@ -118,6 +130,7 @@ public final class InputManager: ObservableObject {
     /// the currently-selected candidate's text instead. Reverts to kana on
     /// backspace or fresh keystrokes.
     public var markedText: String {
+        if usesRomajiSelection, displayKana == "n" { return displayKana }
         if let i = selectedCandidateIndex, candidates.indices.contains(i) {
             return candidates[i].text
         }
@@ -135,6 +148,10 @@ public final class InputManager: ObservableObject {
         return buffer.finalKana
     }
 
+    public var returnText: String {
+        usesRomajiSelection && selectedCandidateIndex == nil ? displayKana : commitText
+    }
+
     public var currentConversionInput: String {
         convertiblePrefix(of: displayKana)
     }
@@ -142,6 +159,19 @@ public final class InputManager: ObservableObject {
     /// 次候補 (next-candidate). First call selects index 0; subsequent calls
     /// advance and wrap. No-op if conversion hasn't produced candidates yet.
     public func selectNextCandidate() {
+        if usesRomajiSelection, selectedCandidateIndex == nil, !buffer.isEmpty {
+            let reading = displayKana
+            let hasWholeReading = candidatePrefix == reading
+            var choices = hasWholeReading ? candidates : []
+            let first = reading == "か" ? reading : choices.first?.text ?? reading
+            let initial = learnedChoice(reading) ?? first
+            choices.removeAll { $0.text == initial }
+            choices.insert(Candidate(text: initial, reading: reading), at: 0)
+            if !choices.contains(where: { $0.text == reading }) {
+                choices.append(Candidate(text: reading, reading: reading))
+            }
+            if choices != candidates { candidates = choices }
+        }
         guard !candidates.isEmpty else { return }
         kanaTapCycleState = nil
         let next: Int
@@ -187,12 +217,22 @@ public final class InputManager: ObservableObject {
     }
 
     public func appendRomaji(_ character: Character) {
+        appendRomajiStroke(String(character))
+    }
+
+    public func appendRomajiStroke(_ letters: String) {
+        guard !letters.isEmpty else { return }
         kanaTapCycleState = nil
         clearPredictions()
-        if selectedCandidateIndex != nil {
+        if let index = selectedCandidateIndex, candidates.indices.contains(index), usesRomajiSelection {
+            onAcceptRomajiCandidate?(candidates[index])
+            // The host just finalized this range. An empty proxy write can
+            // arrive after the next mark and unmark the new syllable.
+            abandonComposition()
+        } else if selectedCandidateIndex != nil {
             selectedCandidateIndex = nil
         }
-        buffer.append(String(character.lowercased()))
+        buffer.append(letters.lowercased())
         refresh()
     }
 
@@ -209,89 +249,39 @@ public final class InputManager: ObservableObject {
         refresh()
     }
 
-    /// Flick input the way the native keyboard does it: the character enters the
-    /// composition on **touch-down** and is swapped in place while the finger
-    /// moves, so the next key can be pressed without waiting for a release.
-    /// Touch-down also advances the tap cycle when the same key is pressed again
-    /// inside the timeout (native toggle input: あ→い→う under the finger).
-    ///
-    /// Conversion is deferred until `endFlickInput` — `refresh()` skips
-    /// scheduling while a flick is in flight — so one flick still costs one
-    /// conversion no matter how many directions the finger passes through.
-    public func beginFlickInput(_ key: FlickKanaTable.FlickKey, now: Date = Date()) {
-        clearPredictions()
-        if selectedCandidateIndex != nil {
-            selectedCandidateIndex = nil
-        }
-
-        let cycle = FlickKanaTable.tapCycle(for: key)
-        let head: String
-        // What this press consumed, so a cancelled touch can put it back.
-        var replaced: String?
-        if let cycle, !cycle.isEmpty,
-           let state = kanaTapCycleState,
-           state.keyCenter == key.center,
-           now.timeIntervalSince(state.lastTapAt) <= kanaTapCycleTimeout,
-           buffer.displayKana.last.map({ String($0) }) == cycle[state.index] {
-            let nextIndex = (state.index + 1) % cycle.count
-            replaced = cycle[state.index]
-            _ = buffer.backspace()
-            head = cycle[nextIndex]
-            kanaTapCycleState = KanaTapCycleState(
-                keyCenter: key.center,
-                index: nextIndex,
-                lastTapAt: now
-            )
-        } else {
-            head = cycle?.first ?? key.center
-            kanaTapCycleState = cycle == nil
-                ? nil
-                : KanaTapCycleState(keyCenter: key.center, index: 0, lastTapAt: now)
-        }
-
-        buffer.append(head)
-        flickInput = FlickInputState(head: head, current: head, replaced: replaced)
-        refresh()
+    public func flickCenterPreview(for key: FlickKanaTable.FlickKey, at time: Date) -> String {
+        guard let cycle = FlickKanaTable.tapCycle(for: key),
+              let index = nextTapIndex(for: key, cycle: cycle, at: time) else { return key.center }
+        return cycle[index]
     }
 
-    /// Swap the in-flight flick character for the one under the finger. `nil`
-    /// (finger back on the center tile) restores the touch-down character.
-    public func updateFlickInput(_ key: FlickKanaTable.FlickKey, direction: FlickKanaTable.FlickDirection?) {
-        guard let state = flickInput else { return }
-        let next = direction.flatMap { key.character(for: $0) } ?? state.head
-        guard next != state.current else { return }
-        _ = buffer.backspace()
-        buffer.append(next)
-        flickInput = FlickInputState(head: state.head, current: next, replaced: state.replaced)
-        refresh()
+    /// A directional stroke always adds a character, even when a center tap
+    /// would have cycled to that same character.
+    public func applyFlick(_ key: FlickKanaTable.FlickKey, direction: FlickKanaTable.FlickDirection?, startedAt time: Date) {
+        guard key.centerIsInsertable else {
+            toggleLastKanaCharacterType()
+            return
+        }
+        if let direction, let kana = key.character(for: direction) {
+            appendKana(kana)
+            return
+        }
+        guard !flickOnly, let cycle = FlickKanaTable.tapCycle(for: key) else {
+            appendKana(key.center)
+            return
+        }
+        let next = nextTapIndex(for: key, cycle: cycle, at: time)
+        if next != nil { _ = buffer.backspace() }
+        let index = next ?? 0
+        appendKana(cycle[index])
+        kanaTapCycleState = KanaTapCycleState(keyCenter: key.center, index: index, lastTapAt: time)
     }
 
-    /// Finalize the flick. The character is already in the buffer, so this only
-    /// releases the conversion that was held while the finger was down.
-    public func endFlickInput() {
-        guard let state = flickInput else { return }
-        // A flicked character is not a position in the key's tap cycle, so
-        // pressing the same key again must start a new kana, not advance.
-        if state.current != state.head {
-            kanaTapCycleState = nil
-        }
-        flickInput = nil
-        refresh()
-    }
-
-    /// The touch was cancelled (a system gesture or banner took it). Take the
-    /// provisional character back out.
-    public func cancelFlickInput() {
-        guard let state = flickInput else { return }
-        flickInput = nil
-        kanaTapCycleState = nil
-        _ = buffer.backspace()
-        // A press that advanced the tap cycle consumed the previous kana; put
-        // it back so a stolen touch leaves the composition exactly as it was.
-        if let replaced = state.replaced {
-            buffer.append(replaced)
-        }
-        refresh()
+    private func nextTapIndex(for key: FlickKanaTable.FlickKey, cycle: [String], at time: Date) -> Int? {
+        guard !flickOnly, let state = kanaTapCycleState, state.keyCenter == key.center,
+              time.timeIntervalSince(state.lastTapAt) <= kanaTapCycleTimeout,
+              buffer.displayKana.last.map(String.init) == cycle[state.index] else { return nil }
+        return (state.index + 1) % cycle.count
     }
 
     /// 小書き key center tap: cycles the last kana through its
@@ -320,7 +310,12 @@ public final class InputManager: ObservableObject {
         kanaTapCycleState = nil
         if selectedCandidateIndex != nil {
             selectedCandidateIndex = nil
-            notifyMarkedTextChange()
+            if usesRomajiSelection {
+                lastScheduledKanaPrefix = nil
+                refresh()
+            } else {
+                notifyMarkedTextChange()
+            }
             return true
         }
         guard buffer.backspace() else { return false }
@@ -423,8 +418,8 @@ public final class InputManager: ObservableObject {
         conversionTask?.cancel()
         conversionTask = nil
         lastScheduledKanaPrefix = nil
+        candidatePrefix = nil
         kanaTapCycleState = nil
-        flickInput = nil
         if let adapter {
             Task { await adapter.stopComposition() }
         }
@@ -460,9 +455,10 @@ public final class InputManager: ObservableObject {
 
         let kanaPrefix = convertiblePrefix(of: kana)
         if kanaPrefix.isEmpty {
-            if !candidates.isEmpty {
-                candidates = []
-            }
+            let pending = usesRomajiSelection && kana == "n"
+            let fallback = pending ? ["に", "の", "な", "ん", "n"].map { Candidate(text: $0, reading: kana) } : []
+            candidatePrefix = pending ? kana : nil
+            if candidates != fallback { candidates = fallback }
             conversionTask?.cancel()
             conversionTask = nil
             lastScheduledKanaPrefix = nil
@@ -472,10 +468,6 @@ public final class InputManager: ObservableObject {
 
         notifyMarkedTextChange()
         if kanaPrefix == lastScheduledKanaPrefix { return }
-        // A flick still under the finger will change again before it settles;
-        // converting every intermediate character would cost several conversions
-        // per keystroke. `endFlickInput` re-enters here once it lands.
-        guard flickInput == nil else { return }
         scheduleConversion(kanaPrefix: kanaPrefix)
     }
 
@@ -506,6 +498,7 @@ public final class InputManager: ObservableObject {
             guard self.selectedCandidateIndex == nil else { return }
             // azooKey's own adaptive learning already personalizes the lattice
             // order, so show the converter's ranking directly.
+            self.candidatePrefix = kanaPrefix
             if self.candidates != results {
                 self.candidates = results
             }
@@ -537,14 +530,5 @@ public final class InputManager: ObservableObject {
         let keyCenter: String
         let index: Int
         let lastTapAt: Date
-    }
-
-    private struct FlickInputState {
-        /// What touch-down produced (the tap-cycle position). The center tile
-        /// restores this when the finger comes back from a direction.
-        let head: String
-        let current: String
-        /// The kana this press replaced when it advanced the tap cycle, if any.
-        let replaced: String?
     }
 }

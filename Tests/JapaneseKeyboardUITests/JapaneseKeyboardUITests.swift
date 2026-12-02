@@ -11,7 +11,81 @@ final class JapaneseKeyboardUITests: XCTestCase {
         _ = QwertyKeyboardView.self
     }
 
-    func testFlickTouchShowsEnlargedCenterCapImmediately() {
+    @MainActor
+    func testRolloverOnSameKeyIgnoresOlderMovesLiftsAndCancellation() {
+        let router = FlickTouchRouter()
+        let key = FlickTouchView()
+        key.settlesOnNextTouch = true
+        let first = NSObject()
+        let second = NSObject()
+        let origin = CGPoint(x: 50, y: 40)
+        var displacements: [CGPoint] = []
+        var cancels = 0
+        key.onUp = { displacements.append(CGPoint(x: $0, y: $1)) }
+        key.onCancel = { cancels += 1 }
+
+        router.begin(ObjectIdentifier(first), on: key, at: origin)
+        router.move(ObjectIdentifier(first), to: CGPoint(x: 10, y: 40))
+        router.begin(ObjectIdentifier(second), on: key, at: origin)
+        router.move(ObjectIdentifier(first), to: .zero)
+        router.cancel(ObjectIdentifier(first))
+        router.end(ObjectIdentifier(first), at: origin)
+        router.end(ObjectIdentifier(second), at: CGPoint(x: 50, y: 10))
+        XCTAssertEqual(displacements, [CGPoint(x: -40, y: 0), CGPoint(x: 0, y: -30)])
+        XCTAssertEqual(cancels, 0)
+    }
+
+    @MainActor
+    func testDismantlingActiveKeyCancelsWithoutApplying() {
+        let router = FlickTouchRouter()
+        let key = FlickTouchView()
+        let finger = NSObject()
+        var cancels = 0
+        key.onUp = { _, _ in XCTFail("Canceled key was applied") }
+        key.onCancel = { cancels += 1 }
+        router.begin(ObjectIdentifier(finger), on: key, at: .zero)
+        router.remove(key)
+        router.end(ObjectIdentifier(finger), at: .zero)
+        XCTAssertEqual(cancels, 1)
+    }
+
+    @MainActor
+    func testTouchStartingInGutterUsesAdjacentKey() {
+        let router = FlickTouchRouter()
+        let grid = UIView(frame: CGRect(x: 0, y: 0, width: 154, height: 102))
+        let a = FlickTouchView(frame: CGRect(x: 0, y: 0, width: 74, height: 48))
+        let ka = FlickTouchView(frame: CGRect(x: 80, y: 0, width: 74, height: 48))
+        let ta = FlickTouchView(frame: CGRect(x: 0, y: 54, width: 74, height: 48))
+        for key in [a, ka, ta] {
+            grid.addSubview(key)
+            router.register(key)
+        }
+        XCTAssertTrue(router.key(at: CGPoint(x: 77, y: 24), in: grid) === ka)
+        XCTAssertTrue(router.key(at: CGPoint(x: 37, y: 51), in: grid) === a)
+    }
+
+    @MainActor
+    func testUtilityKeyKeepsItsReleaseWhileKanaSettlesOnNextTouch() {
+        let router = FlickTouchRouter()
+        let kana = FlickTouchView()
+        let utility = FlickTouchView()
+        kana.settlesOnNextTouch = true
+        let thumb = NSObject()
+        let finger = NSObject()
+        var actions: [String] = []
+        kana.onUp = { _, _ in actions.append("kana") }
+        utility.onUp = { _, _ in actions.append("utility") }
+        router.begin(ObjectIdentifier(thumb), on: kana, at: .zero)
+        router.begin(ObjectIdentifier(finger), on: utility, at: .zero)
+        XCTAssertEqual(actions, ["kana"])
+        router.begin(ObjectIdentifier(thumb), on: kana, at: .zero)
+        XCTAssertEqual(actions, ["kana"])
+        router.end(ObjectIdentifier(finger), at: .zero)
+        router.cancelActive()
+        XCTAssertEqual(actions, ["kana", "utility"])
+    }
+
+    func testFlickTouchHighlightsCenterImmediately() {
         var state = FlickInteractionState()
 
         state.touchDown()
@@ -20,9 +94,6 @@ final class JapaneseKeyboardUITests: XCTestCase {
         XCTAssertEqual(state.phase, .quick(nil))
         XCTAssertTrue(state.showsPopup)
         XCTAssertNil(state.direction)
-        // The centred cap covers the key on its own; only the offset
-        // directional preview needs the key underneath hidden.
-        XCTAssertFalse(state.hidesBaseKey)
     }
 
     func testFastFlickShowsQuickPreviewAndLocksOutGuide() {
@@ -32,7 +103,6 @@ final class JapaneseKeyboardUITests: XCTestCase {
         state.move(to: .left)
         XCTAssertEqual(state.phase, .quick(.left))
         XCTAssertEqual(state.direction, .left)
-        XCTAssertTrue(state.hidesBaseKey)
 
         state.longPressElapsed()
 
@@ -48,7 +118,6 @@ final class JapaneseKeyboardUITests: XCTestCase {
 
         XCTAssertEqual(state.phase, .quick(nil))
         XCTAssertNil(state.direction)
-        XCTAssertFalse(state.hidesBaseKey)
     }
 
     func testStationaryHoldShowsGuideAndTracksDirection() {
@@ -142,31 +211,16 @@ final class JapaneseKeyboardUITests: XCTestCase {
         XCTAssertFalse(state.showsPopup)
     }
 
-    func testQuickPreviewMetricsMatchNativeRatios() {
-        let capSize = CGSize(width: 72, height: 48)
-
-        let horizontal = FlickQuickPreviewMetrics.size(for: capSize, direction: .left)
-        XCTAssertEqual(horizontal.width, 106.56, accuracy: 0.001)
-        XCTAssertEqual(horizontal.height, 68.16, accuracy: 0.001)
-
-        let vertical = FlickQuickPreviewMetrics.size(for: capSize, direction: .top)
-        XCTAssertEqual(vertical.width, 102.24, accuracy: 0.001)
-        XCTAssertEqual(vertical.height, 71.04, accuracy: 0.001)
-    }
-
-    func testQuickPreviewCentersMirrorAroundKeyCap() {
-        let frame = CGRect(x: 100, y: 200, width: 72, height: 48)
-        let left = FlickQuickPreviewMetrics.center(for: frame, direction: .left)
-        let right = FlickQuickPreviewMetrics.center(for: frame, direction: .right)
-        let top = FlickQuickPreviewMetrics.center(for: frame, direction: .top)
-        let bottom = FlickQuickPreviewMetrics.center(for: frame, direction: .bottom)
-
-        XCTAssertEqual(left.x + right.x, frame.midX * 2, accuracy: 0.001)
-        XCTAssertEqual(left.y, frame.midY, accuracy: 0.001)
-        XCTAssertEqual(right.y, frame.midY, accuracy: 0.001)
-        XCTAssertEqual(top.y + bottom.y, frame.midY * 2, accuracy: 0.001)
-        XCTAssertEqual(top.x, frame.midX, accuracy: 0.001)
-        XCTAssertEqual(bottom.x, frame.midX, accuracy: 0.001)
+    func testHorizontalPreviewBodyOccupiesAdjacentKeyCell() {
+        let frame = CGRect(x: 86, y: 593, width: 72, height: 47)
+        let tile = CGSize(width: 78.5, height: 54)
+        let tip = FlickQuickPreviewMetrics.tip(for: tile, direction: .left)
+        let left = FlickQuickPreviewMetrics.center(for: frame, tile: tile, direction: .left)
+        let right = FlickQuickPreviewMetrics.center(for: frame, tile: tile, direction: .right)
+        XCTAssertEqual(left.x - tip / 2, frame.midX - tile.width)
+        XCTAssertEqual(right.x + tip / 2, frame.midX + tile.width)
+        XCTAssertEqual(left.y, frame.midY)
+        XCTAssertEqual(right.y, frame.midY)
     }
 
     /// The tap surface must not interfere with the candidate bar's scroll:
@@ -323,7 +377,7 @@ final class JapaneseKeyboardUITests: XCTestCase {
             [
                 ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
                 ["-", "/", ":", "@", "(", ")", "「", "」", "¥", "&"],
-                ["#+=", "。", "、", "?", "!", "^_^", "backspace"],
+                ["#+=", "。", "、", "？", "！", "^_^", "backspace"],
             ]
         )
     }
@@ -340,9 +394,53 @@ final class JapaneseKeyboardUITests: XCTestCase {
             [
                 ["[", "]", "{", "}", "#", "%", "^", "*", "+", "="],
                 ["_", "\\", ";", "|", "<", ">", "\"", "'", "$", "€"],
-                ["123", ".", ",", "?", "!", "・", "backspace"],
+                ["123", ".", ",", "？", "！", "・", "backspace"],
             ]
         )
+    }
+
+    @MainActor
+    func testRomajiBottomRowUsesOnlyAvailableInputSwitches() {
+        let context = KeyboardContext()
+        context.deviceTypeForKeyboard = .phone
+        context.keyboardType = .alphabetic
+        for (globe, emoji, middle): (Bool, Bool, KeyboardAction?) in [
+            (false, false, nil), (false, true, .keyboardType(.emojis)), (true, true, .nextKeyboard)
+        ] {
+            var layout = KeyboardLayout.standard(for: context)
+            layout.applyRomajiPhoneCaps(needsGlobe: globe, hasEmoji: emoji, preset: .standard)
+            let row = layout.itemRows.last!
+            XCTAssertEqual(row.dropLast().map(\.action), [.keyboardType(.numeric)] + [middle].compactMap { $0 } + [.space])
+            XCTAssertEqual(row.last?.size.width, .percentage(0.25))
+        }
+    }
+
+    func testLongVowelAndNumericHyphenHaveDifferentHoldMenus() {
+        XCTAssertEqual(RomajiKeyLegend.choices(for: "-", alphabetic: true), ["-"])
+        XCTAssertEqual(RomajiKeyLegend.choices(for: "-", alphabetic: false).prefix(2), ["-", "—"])
+        XCTAssertEqual(RomajiKeyLegend.choices(for: "k", alphabetic: true), ["k", "ｋ"])
+        XCTAssertEqual(RomajiKeyLegend.title("？", alphabetic: false), "?")
+    }
+
+    @MainActor
+    func testRomajiLegendResourcesCoverPhonePagesAndAlternates() {
+        let letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        let punctuation = "0123456789-/:@()「」¥&。、？！[]{}#%^*+=_\\;|<>\"'$€.,・"
+        for value in (letters + punctuation).map(String.init) + ["^_^", "ー"] {
+            XCTAssertNotNil(RomajiLegendArt.get(.face, value), value)
+            XCTAssertNotNil(RomajiLegendArt.get(.press, value), value)
+            let choices = RomajiKeyLegend.choices(for: value, alphabetic: letters.contains(value))
+            if choices.count > 1 {
+                for choice in choices { XCTAssertNotNil(RomajiLegendArt.get(.option, choice), choice) }
+            }
+        }
+        XCTAssertTrue(RomajiPadKeyPreview.hasMenu(page: .alpha, key: "k"))
+        XCTAssertFalse(RomajiPadKeyPreview.hasMenu(page: .alpha, key: "0"))
+        XCTAssertTrue(RomajiPadKeyPreview.hasMenu(page: .num, key: "0"))
+        for value in [".", "/", "@", ".jp", "email.", "search."] {
+            XCTAssertNotNil(RomajiLegendArt.get(.field, value), value)
+            XCTAssertNotNil(RomajiLegendArt.get(.fieldPress, value), value)
+        }
     }
 
     @MainActor
@@ -456,10 +554,10 @@ final class NativePadLayoutTests: XCTestCase {
     private func caps(in layout: KeyboardLayout) -> [[(x: Double, width: Double)]] {
         let inputWidth = layout.inputWidth(for: totalWidth)
         return layout.itemRows.map { row in
-            let cells = zip(row, row.map { $0.width(forRowWidth: totalWidth, inputWidth: inputWidth) })
-                .map { item, cap in
-                    cap.map { $0 + item.edgeInsets.leading + item.edgeInsets.trailing }
-                }
+            let cells: [Double?] = row.map { item in
+                guard let cap = item.width(forRowWidth: totalWidth, inputWidth: inputWidth) else { return nil }
+                return Double(cap + item.edgeInsets.leading + item.edgeInsets.trailing)
+            }
             let fixed = cells.compactMap { $0 }.reduce(0, +)
             let flexible = Double(cells.filter { $0 == nil }.count)
             let available = flexible > 0 ? (totalWidth - fixed) / flexible : 0
@@ -470,6 +568,22 @@ final class NativePadLayoutTests: XCTestCase {
                 defer { x += width }
                 return (x + insets.leading, width - insets.leading - insets.trailing)
             }
+        }
+    }
+
+    func testLargePadJISPagesIncludeTheNumberRowAndBothReturnHitTargets() {
+        let context = KeyboardContext()
+        context.deviceTypeForKeyboard = .pad
+        for type in [Keyboard.KeyboardType.alphabetic, .numeric] {
+            context.keyboardType = type
+            var layout = KeyboardLayout.standard(for: context)
+            layout.applyLargeRomajiPadLayout(type: type, shifted: false)
+            XCTAssertNil(layout.inputToolbarInputSet)
+            XCTAssertEqual(layout.itemRows.map(\.count), [14, 14, 14, 13, 6])
+            XCTAssertEqual(layout.itemRows[0].last?.action, .backspace)
+            XCTAssertEqual(layout.itemRows[1].first?.action, .tab)
+            XCTAssertEqual(layout.itemRows[1].last?.action, layout.itemRows[2].last?.action)
+            XCTAssertEqual(layout.itemRows[0][0].action, .character(type == .alphabetic ? "1" : "`"))
         }
     }
 
